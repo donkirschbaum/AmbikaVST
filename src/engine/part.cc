@@ -316,6 +316,8 @@ void Part::Clock() {
 
 void Part::Start() {
   std::memset(sequencer_step_, 0, kNumSequences);
+  chord_step_ = -1;
+  chord_ticks_left_ = 0;
   std::memset(lfo_step_, 0, kNumLfos);
   midi_clock_counter_ = midi_clock_prescaler_;
   previous_generated_note_ = 0xff;
@@ -326,6 +328,7 @@ void Part::Start() {
 
 void Part::Stop() {
   ignore_note_off_messages_ = 0;
+  ReleaseChordNotes();
   if (data_.arp_sequencer_mode != ARP_SEQUENCER_MODE_STEP) AllNotesOff();
 }
 
@@ -478,6 +481,45 @@ void Part::ClockSequencer() {
     ++sequencer_step_[i];
     if (sequencer_step_[i] >= data_.sequence_length[i]) sequencer_step_[i] = 0;
   }
+  ClockChordSequencer();
+}
+
+void Part::SetChordSequencer(const ChordSequence& seq, int octave_shift, bool running) {
+  chord_ = seq;
+  chord_octave_ = static_cast<int8_t>(Clip(octave_shift, -3, 3));
+  if (!running) ReleaseChordNotes();
+  chord_running_ = running;
+}
+
+void Part::ReleaseChordNotes() {
+  for (uint8_t& n : chord_sounding_) {
+    if (n) InternalNoteOff(n);
+    n = 0;
+  }
+}
+
+// Each step lasts `length` sequencer ticks. A chord starts on its first tick and
+// all its notes are released at the end of the step, so repeated notes retrigger.
+void Part::ClockChordSequencer() {
+  if (!chord_running_) return;
+  if (chord_ticks_left_ > 1) {
+    --chord_ticks_left_;
+    return;
+  }
+  ReleaseChordNotes();
+  int next = chord_step_ + 1;
+  if (next >= chord_.length) next = 0;
+  chord_step_ = static_cast<int8_t>(next);
+  const ChordStep& s = chord_.step[chord_step_];
+  uint8_t slot = 0;
+  for (uint8_t note : s.note) {
+    if (!note) continue;
+    int16_t n = static_cast<int16_t>(note) + 12 * chord_octave_;
+    if (n < 0 || n > 127) continue;
+    InternalNoteOn(static_cast<uint8_t>(n), s.velocity);
+    chord_sounding_[slot++] = static_cast<uint8_t>(n);
+  }
+  chord_ticks_left_ = s.length;
 }
 
 void Part::ClockArpeggiator() {

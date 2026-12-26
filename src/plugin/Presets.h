@@ -28,6 +28,16 @@ inline const BankProgram* bankPrograms(int* count) {
   return programs;
 }
 
+// Built-in chord sequencer preset for each program index (see
+// tools/gen_chord_bank.py). Returns nullptr past the end of the table.
+inline const char* chordPresetHex(int index) {
+  static const char* const hexes[] = {
+#include "ChordBank.inc"
+  };
+  constexpr int count = static_cast<int>(sizeof(hexes) / sizeof(hexes[0]));
+  return index >= 0 && index < count ? hexes[index] : nullptr;
+}
+
 inline const std::vector<Preset>& factoryPresets() {
   static const std::vector<Preset> presets = {
     {"Init", {}},

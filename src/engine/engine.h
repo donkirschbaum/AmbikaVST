@@ -55,6 +55,13 @@ class Engine {
   void Stop();
   void ClockTick(bool internal);
   bool running() const { return running_; }
+  // Internal chord sequencer. Turning it on also starts the clock, so the
+  // sequence plays without any key being held.
+  void SetChordSequencer(const ChordSequence& seq, int octave_shift, bool on) {
+    part_.SetChordSequencer(seq, octave_shift, on);
+    if (on && !running_) Start();
+  }
+  int chord_step() const { return part_.chord_step(); }
 
   void Render(float* left, float* right, int n);
 

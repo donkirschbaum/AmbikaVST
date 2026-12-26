@@ -48,6 +48,8 @@ static constexpr const char* grooveTemplate = "groove";
 static constexpr const char* grooveAmount = "groove_amt";
 static constexpr const char* latch = "latch";
 static constexpr const char* midiChannel = "midi_ch";
+static constexpr const char* chordRun = "seq_on";
+static constexpr const char* chordOctave = "seq_oct";
 }  // namespace pid
 
 }  // namespace ambika_plugin

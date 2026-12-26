@@ -3,9 +3,12 @@
 
 #include <array>
 #include <atomic>
+#include <functional>
+#include <vector>
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
+#include "../engine/chord_sequencer.h"
 #include "../engine/engine.h"
 #include "Parameters.h"
 
@@ -44,6 +47,16 @@ class AmbikaProcessor : public juce::AudioProcessor, private juce::AsyncUpdater 
   // Loads raw Ambika memory: 112 bytes of patch and 84 bytes of part data.
   void loadProgramBytes(const uint8_t* patch, const uint8_t* part);
   void randomizePatch();
+
+  // Chord sequencer: one preset per program, switched with the program.
+  // Reads return a copy; edits go through editChordSequence.
+  ambika::ChordSequence chordSequence() const;
+  void editChordSequence(const std::function<void(ambika::ChordSequence&)>& edit);
+  void resetChordSequence();  // back to the built-in preset of this program
+  bool chordSequenceEdited() const;
+  int chordPlaybackStep() const { return chordStepMonitor.load(); }
+  int chordIndex() const { return chordIndexValue.load(); }
+  int numChordPresets() const { return static_cast<int>(chordPresets.size()); }
   uint8_t getSequenceByte(int i) const { return sequence[static_cast<size_t>(i)].load(); }
   void setSequenceByte(int i, uint8_t v) { sequence[static_cast<size_t>(i)].store(v); }
   bool savePatchFile(const juce::File& f);
@@ -54,10 +67,15 @@ class AmbikaProcessor : public juce::AudioProcessor, private juce::AsyncUpdater 
   std::array<std::atomic<uint8_t>, 3> lfoValue;
   std::array<std::atomic<uint8_t>, 3> seqStep;
   std::atomic<int> lastMidiNote{-1};
+  std::atomic<int> chordStepMonitor{-1};
 
  private:
   void handleAsyncUpdate() override;
   void syncParametersToEngine();
+  void syncChordSequencer();
+  void rebuildChordPresets();
+  void addChordState(juce::ValueTree& state) const;
+  void restoreChordState(const juce::ValueTree& state);
   void handleMidi(const juce::MidiMessage& m, bool hostClockRunning);
   void resetToDefaults();
   int paramValue(int index) const;
@@ -65,6 +83,17 @@ class AmbikaProcessor : public juce::AudioProcessor, private juce::AsyncUpdater 
   juce::AudioProcessorValueTreeState apvts;
   std::vector<std::atomic<float>*> rawParams;   // same order as paramDefs()
   std::array<std::atomic<uint8_t>, 64> sequence;
+
+  // Chord sequencer presets, index-aligned with the programs. The audio thread
+  // copies the current one under chordLock whenever chordVersion changes.
+  std::vector<ambika::ChordSequence> chordPresets;
+  std::vector<bool> chordEdited;
+  mutable juce::SpinLock chordLock;
+  std::atomic<int> chordVersion{0};
+  std::atomic<int> chordIndexValue{0};
+  int lastChordVersion = -1;
+  int lastChordOctave = 0;
+  bool lastChordOn = false;
 
   ambika::Engine engine;
   ambika::GrooveClock grooveClock;

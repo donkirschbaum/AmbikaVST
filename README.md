@@ -46,7 +46,7 @@ JUCE 8 wird beim ersten Konfigurieren automatisch heruntergeladen. Die fertigen 
 
 ## Bedienung
 
-Die Oberfläche folgt der Hardware: **40×2-LCD**, darunter **8 Potis**, darunter **8 Seitentasten**. Ein **erneuter Druck** auf die aktive Taste schaltet durch die Unterseiten (Punkte unter der Taste). Poti 1–4 gehören zur oberen LCD-Zeile, Poti 5–8 zur unteren. Beim Drehen zeigt die Titelzeile den vollen Parameternamen und Wert.
+Die Oberfläche folgt der Hardware: **40×2-LCD**, darunter **4 große Potis** pro Untermenü, darunter die **Seitentasten**. Jeder Parameter des Synths liegt auf einem Poti in einem kleinen Untermenü. Ein **erneuter Druck** auf die aktive Taste schaltet durch die Untermenüs (Punkte unter der Taste). Beim Drehen zeigt die Titelzeile den vollen Parameternamen und Wert.
 
 | Taste | Unterseiten | Inhalt |
 |---|---|---|
@@ -54,10 +54,15 @@ Die Oberfläche folgt der Hardware: **40×2-LCD**, darunter **8 Potis**, darunte
 | MIXER | – | Mix, Crossmod (sync, ringmod, xor, fold, bits), Amount, Sub-Waveform, Sub, Noise, Fuzz, Crush |
 | FILTER | – | Frequenz, Resonanz, Mode, Env2→VCF, LFO2→VCF, Voicecard-Typ, Drive |
 | ENV/LFO | 3 | Hüllkurve 1–3 (ADSR) mit jeweils LFO 1–3 (Wave, Rate inkl. Clock-Teilungen, Trigger free/slave/master) |
-| MATRIX | 7 | 14 Modulations-Slots (Source, Destination, Amount); Slot 14 wird vom Modwheel skaliert |
+| MATRIX | 14 | Ein Untermenü pro Modulations-Slot (Source, Destination, Amount); Slot 14 wird vom Modwheel skaliert |
 | MODIF. | 3 | 4 Modifier (add, prod, attn, max, min, xor, ≥, ≤, qtz, lag) und Voice-LFO (LFO 4) |
 | PART | 3 | Part (Volume, Octave, Tune, Spread, Raga, Legato, Portamento, Polyphonie-Modus) · Arp/Seq · Clock/Setup |
-| SEQ | – | Grafischer Editor für Seq 1, Seq 2 und Notenpattern (Balken ziehen; G/L-Reihe: Gate/Legato) |
+| SEQ | – | Grafischer Editor für Seq 1, Seq 2 und Notenpattern der Firmware (Balken ziehen; G/L-Reihe: Gate/Legato) |
+| CHORD | 3 | **Interner Akkord-Sequencer** (siehe unten) |
+
+**Interner Akkord-Sequencer (CHORD):** 16 Schritte, je Schritt bis zu **6 Noten** (ein Akkord, so viele wie die Ambika Stimmen hat), eigene **Velocity** (Balken ziehen oder Regler) und eigene **Länge** (1–8 Ticks; ein Tick ist die Taktung des Arpeggiators). Die Noten pro Schritt stellt man mit den Reglern „STEP“ und „NOTE 1–6“ ein, bei Auswahl eines Schritts im Raster. „OCT“ versetzt das ganze Raster um −3 bis +3 Oktaven, „SEQ LEN“ stellt die Länge (1–16 Schritte) ein, „RUN“ schaltet den Sequencer ein. Er läuft ohne gehaltene Taste mit.
+
+Zu **jedem der 1074 Presets gehört ein eigenes Sequencer-Preset**: Beim Programmwechsel wird es mitgeladen. Bei Bank-Programmen ist es das ursprüngliche Notenmuster der Firmware, bei den übrigen ein deterministisch erzeugtes Akkordmuster (`tools/gen_chord_bank.py`). Änderungen werden mit dem Projekt gespeichert; „Reset chord“ setzt das Preset des aktuellen Programms auf den Werkszustand zurück.
 
 **Drehgeber (Encoder)** rechts neben dem LCD, wie auf der Hardware: Drehen (ziehen oder Mausrad) ändert den im LCD markierten Parameter in Einzelschritten, Drücken (klicken) setzt den Cursor auf den nächsten Parameter. Ein Klick ins LCD oder das Anfassen eines Potis setzt den Cursor ebenfalls. Auf der SEQ-Seite blättert der Encoder durch die Programme.
 

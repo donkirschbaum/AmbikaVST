@@ -1,16 +1,39 @@
 // Renders every factory preset through the full plugin (parameters -> engine)
 // and prints level statistics. Built as a JUCE console app.
+#include <set>
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "../src/plugin/PluginProcessor.h"
+#include "../src/plugin/Parameters.h"
+#include "../src/plugin/UiLayout.h"
+#include <cstring>
 
 int main() {
   juce::ScopedJuceInitialiser_GUI init;
+  // Front panel coverage: every synth parameter must be a knob in some submenu.
+  int uncovered = 0;
+  {
+    std::set<std::string> shown;
+    for (const auto& page : ambika_plugin::uiPages())
+      for (const auto& sub : page.subpages)
+        for (const char* id : sub.params)
+          if (id) shown.insert(id);
+    for (const char* id : ambika_plugin::panelParams()) shown.insert(id);
+    for (const auto& def : ambika_plugin::paramDefs()) {
+      if (!shown.count(def.id)) {
+        std::printf("NOT ON ANY SUBMENU: %s\n", def.id);
+        ++uncovered;
+      }
+    }
+    std::printf("front panel: %d parameters, %d not reachable %s\n", (int)ambika_plugin::paramDefs().size(), uncovered,
+                uncovered == 0 ? "OK" : "FAIL");
+  }
+  int failuresFromLayout = uncovered;
   AmbikaProcessor proc;
   const double sr = 48000.0;
   const int block = 256;
   proc.setPlayConfigDetails(0, 2, sr, block);
   proc.prepareToPlay(sr, block);
-  int failures = 0, nanCount = 0, silentCount = 0, loudCount = 0;
+  int failures = failuresFromLayout, nanCount = 0, silentCount = 0, loudCount = 0;
   for (int p = 0; p < proc.getNumPrograms(); ++p) {
     proc.setCurrentProgram(p);
     juce::AudioBuffer<float> buf(2, block);
@@ -55,5 +78,50 @@ int main() {
   auto* wave = proc.state().getRawParameterValue("osc1_shape");
   std::printf("state restore: osc1_shape=%d (expected 16) %s\n", (int)wave->load(), (int)wave->load() == 16 ? "OK" : "FAIL");
   if ((int)wave->load() != 16) ++failures;
+
+  // Chord sequencer: one preset per program, plays without held keys.
+  if (proc.numChordPresets() != proc.getNumPrograms()) {
+    std::printf("chord presets: %d for %d programs FAIL\n", proc.numChordPresets(), proc.getNumPrograms());
+    ++failures;
+  }
+  proc.setCurrentProgram(0);
+  proc.state().getParameter("seq_on")->setValueNotifyingHost(1.0f);
+  {
+    juce::AudioBuffer<float> buf(2, block);
+    juce::MidiBuffer midi;
+    double peak = 0;
+    std::set<int> steps;
+    for (int b = 0; b < static_cast<int>(sr * 4.0 / block); ++b) {
+      buf.clear();
+      proc.processBlock(buf, midi);
+      for (int i = 0; i < block; ++i) peak = std::max(peak, (double)std::abs(buf.getSample(0, i)));
+      steps.insert(proc.chordPlaybackStep());
+    }
+    bool ok = peak > 0.01 && steps.size() > 1;
+    std::printf("chord sequencer without keys: peak %.3f, %d different steps %s\n", peak, (int)steps.size(), ok ? "OK" : "FAIL");
+    if (!ok) ++failures;
+  }
+  proc.state().getParameter("seq_on")->setValueNotifyingHost(0.0f);
+
+  // Edit a chord, save and restore it; an unedited program must stay built-in.
+  proc.setCurrentProgram(3);
+  proc.editChordSequence([](ambika::ChordSequence& s) {
+    s.length = 4;
+    s.step[0].note[0] = 50; s.step[0].note[1] = 57; s.step[0].note[2] = 62; s.step[0].velocity = 77; s.step[0].length = 3;
+  });
+  juce::MemoryBlock chordState;
+  proc.getStateInformation(chordState);
+  proc.setCurrentProgram(3);
+  proc.resetChordSequence();
+  proc.setStateInformation(chordState.getData(), (int)chordState.getSize());
+  auto restored = proc.chordSequence();
+  bool chordOk = restored.length == 4 && restored.step[0].note[1] == 57 && restored.step[0].velocity == 77 &&
+                 restored.step[0].length == 3 && proc.chordSequenceEdited();
+  std::printf("chord state round trip: %s\n", chordOk ? "OK" : "FAIL");
+  if (!chordOk) ++failures;
+  proc.setCurrentProgram(4);
+  bool untouched = !proc.chordSequenceEdited();
+  std::printf("untouched program keeps built-in chord: %s\n", untouched ? "OK" : "FAIL");
+  if (!untouched) ++failures;
   return failures;
 }

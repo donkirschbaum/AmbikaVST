@@ -16,7 +16,7 @@ const juce::Colour kLcdBack(0xff2747c4);
 const juce::Colour kLcdInk(0xffe9f0ff);
 
 const int kWidth = 980;
-const int kHeight = 470;
+const int kHeight = 520;
 }  // namespace
 
 // ------------------------------------------------------------ look & feel --
@@ -286,59 +286,94 @@ void SequenceEditor::edit(const juce::MouseEvent& e, bool initial) {
   repaint();
 }
 
+// ----------------------------------------------------------- chord grid --
+namespace {
+const int kNoteTop = 6;     // chord notes are listed from here, 12 px per row
+const int kVelocityTop = 96;
+}  // namespace
+
+void ChordGrid::paint(juce::Graphics& g) {
+  auto r = getLocalBounds().toFloat();
+  g.setColour(juce::Colour(0xff111213));
+  g.fillRoundedRectangle(r, 6.0f);
+  const auto seq = proc.chordSequence();
+  const int playing = proc.chordPlaybackStep();
+  const float colW = r.getWidth() / static_cast<float>(ambika::kChordSteps);
+  const float barBottom = r.getHeight() - 34.0f;
+  for (int i = 0; i < ambika::kChordSteps; ++i) {
+    auto col = juce::Rectangle<float>(i * colW + 2.0f, 2.0f, colW - 4.0f, r.getHeight() - 4.0f);
+    const bool active = i < seq.length;
+    g.setColour(active ? juce::Colour(0xff1f2226) : juce::Colour(0xff161718));
+    g.fillRoundedRectangle(col, 4.0f);
+    if (i == playing) {
+      g.setColour(kAccent.withAlpha(0.22f));
+      g.fillRoundedRectangle(col, 4.0f);
+    }
+    const ambika::ChordStep& st = seq.step[i];
+    // Chord notes, one row per note.
+    g.setFont(juce::FontOptions(10.0f, juce::Font::bold));
+    int row = 0;
+    for (uint8_t note : st.note) {
+      if (!note) continue;
+      g.setColour(active ? kInk : kInkDim.withAlpha(0.5f));
+      g.drawText(juce::MidiMessage::getMidiNoteName(note, true, true, 4),
+                 juce::Rectangle<float>(col.getX(), kNoteTop + row * 12.0f, col.getWidth(), 12.0f),
+                 juce::Justification::centred);
+      ++row;
+    }
+    // Velocity bar.
+    const float span = barBottom - kVelocityTop;
+    const float h = span * st.velocity / 127.0f;
+    g.setColour(i == selected ? kAccent : kInkDim.withAlpha(0.7f));
+    g.fillRect(juce::Rectangle<float>(col.getX() + 6.0f, barBottom - h, col.getWidth() - 12.0f, h));
+    // Step length: one square per tick.
+    const float sq = (col.getWidth() - 10.0f) / ambika::kChordMaxLength;
+    for (int k = 0; k < st.length; ++k) {
+      g.setColour(kInkDim);
+      g.fillRect(juce::Rectangle<float>(col.getX() + 5.0f + k * sq, barBottom + 6.0f, sq - 2.0f, 6.0f));
+    }
+    // Step number.
+    g.setColour(i == selected ? kInk : kInkDim);
+    g.setFont(juce::FontOptions(10.0f));
+    g.drawText(juce::String(i + 1), juce::Rectangle<float>(col.getX(), r.getHeight() - 16.0f, col.getWidth(), 14.0f),
+               juce::Justification::centred);
+    if (i == selected) {
+      g.setColour(kInk);
+      g.drawRoundedRectangle(col.reduced(1.0f), 4.0f, 1.5f);
+    }
+  }
+}
+
+int ChordGrid::stepAt(juce::Point<int> p) const {
+  const float colW = getWidth() / static_cast<float>(ambika::kChordSteps);
+  int s = static_cast<int>(p.x / colW);
+  return s >= 0 && s < ambika::kChordSteps ? s : -1;
+}
+
+void ChordGrid::mouseDown(const juce::MouseEvent& e) {
+  int s = stepAt(e.getPosition());
+  if (s < 0) return;
+  selected = s;
+  if (onSelect) onSelect(s);
+  repaint();
+}
+
+void ChordGrid::mouseDrag(const juce::MouseEvent& e) {
+  // Dragging the selected column sets its velocity.
+  const float barBottom = getHeight() - 34.0f;
+  const float span = barBottom - kVelocityTop;
+  const float v = 127.0f * (barBottom - e.position.y) / span;
+  const int velocity = juce::jlimit(1, 127, juce::roundToInt(v));
+  const int step = selected;
+  proc.editChordSequence([step, velocity](ambika::ChordSequence& seq) { seq.step[step].velocity = static_cast<uint8_t>(velocity); });
+  repaint();
+}
+
 // ----------------------------------------------------------------- editor --
 AmbikaEditor::AmbikaEditor(AmbikaProcessor& p)
-    : AudioProcessorEditor(&p), proc(p), seqEditor(p) {
+    : AudioProcessorEditor(&p), proc(p), seqEditor(p), chordGrid(p) {
   setLookAndFeel(&lnf);
-
-  // Page layout, following the Ambika's page buttons.
-  pages = {
-    {"OSC", {{"oscillators", {"osc1_shape", "osc1_param", "osc1_range", "osc1_tune",
-                              "osc2_shape", "osc2_param", "osc2_range", "osc2_tune"}}}},
-    {"MIXER", {{"mixer", {"mix_balance", "mix_op", "mix_amount", "sub_shape",
-                          "sub_level", "noise_level", "fuzz", "crush"}}}},
-    {"FILTER", {{"filter", {"cutoff", "resonance", "filter_mode", "filter_env",
-                            "filter_lfo", "board", "drive", nullptr}}}},
-    {"ENV/LFO", {
-      {"envelope / lfo 1", {"env1_attack", "env1_decay", "env1_sustain", "env1_release",
-                            "lfo1_shape", "lfo1_rate", "lfo1_sync", nullptr}},
-      {"envelope / lfo 2", {"env2_attack", "env2_decay", "env2_sustain", "env2_release",
-                            "lfo2_shape", "lfo2_rate", "lfo2_sync", nullptr}},
-      {"envelope / lfo 3", {"env3_attack", "env3_decay", "env3_sustain", "env3_release",
-                            "lfo3_shape", "lfo3_rate", "lfo3_sync", nullptr}}}},
-    {"MATRIX", {}},
-    {"MODIF.", {
-      {"modifiers 1 & 2", {"modif1_in1", "modif1_in2", "modif1_op", nullptr,
-                           "modif2_in1", "modif2_in2", "modif2_op", nullptr}},
-      {"modifiers 3 & 4", {"modif3_in1", "modif3_in2", "modif3_op", nullptr,
-                           "modif4_in1", "modif4_in2", "modif4_op", nullptr}},
-      {"voice lfo (lfo4)", {"vlfo_shape", "vlfo_rate", nullptr, nullptr,
-                            nullptr, nullptr, nullptr, nullptr}}}},
-    {"PART", {
-      {"part", {"volume", "octave", "tuning", "spread", "raga", "legato", "portamento", "poly_mode"}},
-      {"arpeggiator / sequencer", {"arp_mode", "arp_dir", "arp_range", "arp_pattern",
-                                   "arp_grid", "seq1_len", "seq2_len", "patt_len"}},
-      {"clock / setup", {"clock_src", "bpm", "groove", "groove_amt",
-                         "latch", "voices", "midi_ch", nullptr}}}},
-    {"SEQ", {{"step sequences & note pattern", {nullptr, nullptr, nullptr, nullptr,
-                                                nullptr, nullptr, nullptr, nullptr}}}},
-  };
-  static const char* const kModIds[14][3] = {
-    {"mod1_src", "mod1_dst", "mod1_amt"}, {"mod2_src", "mod2_dst", "mod2_amt"},
-    {"mod3_src", "mod3_dst", "mod3_amt"}, {"mod4_src", "mod4_dst", "mod4_amt"},
-    {"mod5_src", "mod5_dst", "mod5_amt"}, {"mod6_src", "mod6_dst", "mod6_amt"},
-    {"mod7_src", "mod7_dst", "mod7_amt"}, {"mod8_src", "mod8_dst", "mod8_amt"},
-    {"mod9_src", "mod9_dst", "mod9_amt"}, {"mod10_src", "mod10_dst", "mod10_amt"},
-    {"mod11_src", "mod11_dst", "mod11_amt"}, {"mod12_src", "mod12_dst", "mod12_amt"},
-    {"mod13_src", "mod13_dst", "mod13_amt"}, {"mod14_src", "mod14_dst", "mod14_amt"}};
-  for (int i = 0; i < 7; ++i) {
-    SubPage sp;
-    sp.title = "modulation " + juce::String(i * 2 + 1) + " & " + juce::String(i * 2 + 2) +
-               (i == 6 ? "  (slot 14 scaled by mod wheel)" : "");
-    sp.params = {kModIds[i * 2][0], kModIds[i * 2][1], kModIds[i * 2][2], nullptr,
-                 kModIds[i * 2 + 1][0], kModIds[i * 2 + 1][1], kModIds[i * 2 + 1][2], nullptr};
-    pages[4].subpages.push_back(sp);
-  }
+  pages = uiPages();
   currentSub.assign(pages.size(), 0);
 
   addAndMakeVisible(lcd);
@@ -355,17 +390,17 @@ AmbikaEditor::AmbikaEditor(AmbikaProcessor& p)
   pageTitle.setColour(juce::Label::textColourId, kInkDim);
   addAndMakeVisible(pageTitle);
 
-  for (int i = 0; i < 8; ++i) {
-    auto& k = knobs[static_cast<size_t>(i)];
+  for (size_t i = 0; i < kKnobsPerSubpage; ++i) {
+    auto& k = knobs[i];
     k.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
     k.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
     k.setMouseDragSensitivity(220);
     addAndMakeVisible(k);
-    auto& l = knobLabels[static_cast<size_t>(i)];
+    auto& l = knobLabels[i];
     l.setJustificationType(juce::Justification::centred);
     l.setFont(juce::FontOptions(11.0f, juce::Font::bold));
     addAndMakeVisible(l);
-    auto& vl = knobValues[static_cast<size_t>(i)];
+    auto& vl = knobValues[i];
     vl.setJustificationType(juce::Justification::centred);
     vl.setFont(juce::FontOptions(11.0f));
     vl.setColour(juce::Label::textColourId, kInkDim);
@@ -378,6 +413,13 @@ AmbikaEditor::AmbikaEditor(AmbikaProcessor& p)
     pageButtons.push_back(std::move(b));
   }
   addChildComponent(seqEditor);
+  addChildComponent(chordGrid);
+  chordGrid.onSelect = [this](int s) { selectChordStep(s); };
+  chordInfo.setFont(juce::FontOptions(10.0f, juce::Font::bold));
+  chordInfo.setColour(juce::Label::textColourId, kInkDim);
+  addAndMakeVisible(chordInfo);
+  addChildComponent(resetChordButton);
+  resetChordButton.onClick = [this] { proc.resetChordSequence(); };
 
   // Right panel.
   addAndMakeVisible(presetBox);
@@ -466,15 +508,76 @@ void AmbikaEditor::refreshPresetBox() {
   presetBox.setSelectedId(proc.getCurrentProgram() + 1, juce::dontSendNotification);
 }
 
+bool AmbikaEditor::onChordPage() const { return pages[static_cast<size_t>(currentPage)].button == "CHORD"; }
+
+const UiSubpage& AmbikaEditor::currentSubpage() const {
+  return pages[static_cast<size_t>(currentPage)].subpages[static_cast<size_t>(currentPageSub())];
+}
+
 void AmbikaEditor::setCursorCell(int cell) {
-  cursorCell = juce::jlimit(0, 7, cell);
+  cursorCell = juce::jlimit(0, kKnobsPerSubpage - 1, cell);
   lcd.setCursor(pages[static_cast<size_t>(currentPage)].button == "SEQ" ? -1 : cursorCell);
 }
 
+// Chord sequencer values as the knobs see them. The step is selected from the
+// grid or by the "step" knob; everything else edits the selected step.
+namespace {
+juce::String chordKey(const char* id) { return juce::String(id).substring(6); }  // after "chord:"
+}
+
+int AmbikaEditor::getChordValue(const char* id) const {
+  const juce::String key = chordKey(id);
+  if (key == "step") return selectedStep;
+  const auto seq = proc.chordSequence();
+  if (key == "slen") return seq.length;
+  const ambika::ChordStep& st = seq.step[selectedStep];
+  if (key == "vel") return st.velocity;
+  if (key == "len") return st.length;
+  if (key.startsWithChar('n')) return st.note[static_cast<size_t>(key.substring(1).getIntValue() - 1)];
+  return 0;
+}
+
+void AmbikaEditor::setChordValue(const char* id, int value) {
+  const juce::String key = chordKey(id);
+  if (key == "step") { selectChordStep(juce::jlimit(0, ambika::kChordSteps - 1, value)); return; }
+  const int step = selectedStep;
+  proc.editChordSequence([key, value, step](ambika::ChordSequence& seq) {
+    ambika::ChordStep& st = seq.step[step];
+    if (key == "slen") seq.length = static_cast<uint8_t>(juce::jlimit(1, static_cast<int>(ambika::kChordSteps), value));
+    else if (key == "vel") st.velocity = static_cast<uint8_t>(juce::jlimit(1, 127, value));
+    else if (key == "len") st.length = static_cast<uint8_t>(juce::jlimit(1, static_cast<int>(ambika::kChordMaxLength), value));
+    else if (key.startsWithChar('n')) st.note[static_cast<size_t>(key.substring(1).getIntValue() - 1)] = static_cast<uint8_t>(juce::jlimit(0, 127, value));
+  });
+}
+
+void AmbikaEditor::selectChordStep(int step) {
+  selectedStep = juce::jlimit(0, ambika::kChordSteps - 1, step);
+  chordGrid.selected = selectedStep;
+  chordGrid.repaint();
+}
+
+juce::String AmbikaEditor::chordShortName(const char* id) const {
+  const juce::String key = chordKey(id);
+  if (key == "step") return "STEP";
+  if (key == "slen") return "SEQ LEN";
+  if (key == "vel") return "VELO";
+  if (key == "len") return "LENGTH";
+  return "NOTE " + key.substring(1);
+}
+
+juce::String AmbikaEditor::chordValueText(const char* id, int value) const {
+  const juce::String key = chordKey(id);
+  if (key == "step") return juce::String(value + 1);
+  if (key == "slen") return juce::String(value) + " steps";
+  if (key == "vel") return juce::String(value);
+  if (key == "len") return juce::String(value) + (value == 1 ? " tick" : " ticks");
+  return value == 0 ? juce::String("off") : juce::MidiMessage::getMidiNoteName(value, true, true, 4);
+}
+
 void AmbikaEditor::encoderPush() {
-  const auto& sp = pages[static_cast<size_t>(currentPage)].subpages[static_cast<size_t>(currentSub[static_cast<size_t>(currentPage)])];
-  for (int n = 1; n <= 8; ++n) {
-    int c = (cursorCell + n) % 8;
+  const auto& sp = currentSubpage();
+  for (int n = 1; n <= kKnobsPerSubpage; ++n) {
+    int c = (cursorCell + n) % kKnobsPerSubpage;
     if (sp.params[static_cast<size_t>(c)] != nullptr) { setCursorCell(c); return; }
   }
 }
@@ -486,9 +589,15 @@ void AmbikaEditor::encoderTurn(int steps) {
     proc.loadPreset(((proc.getCurrentProgram() + steps) % n + n) % n);
     return;
   }
-  const auto& sp = pages[static_cast<size_t>(currentPage)].subpages[static_cast<size_t>(currentSub[static_cast<size_t>(currentPage)])];
-  const char* id = sp.params[static_cast<size_t>(cursorCell)];
+  const char* id = currentSubpage().params[static_cast<size_t>(cursorCell)];
   if (id == nullptr) return;
+  if (isChordId(id)) {
+    int v = getChordValue(id);
+    int nv = v + steps;
+    if (chordKey(id) == "step") nv = juce::jlimit(0, ambika::kChordSteps - 1, nv);
+    if (nv != v) setChordValue(id, nv);
+    return;
+  }
   auto* param = proc.state().getParameter(id);
   const ParamDef* def = findParam(id);
   if (param == nullptr || def == nullptr) return;
@@ -508,48 +617,65 @@ void AmbikaEditor::selectPage(int page, bool cycle) {
     sub = (sub + 1) % static_cast<int>(pages[static_cast<size_t>(page)].subpages.size());
   }
   currentPage = page;
-  bool seq = pages[static_cast<size_t>(page)].button == "SEQ";
+  const bool seq = pages[static_cast<size_t>(page)].button == "SEQ";
+  const bool chord = onChordPage();
   seqEditor.setVisible(seq);
+  chordGrid.setVisible(chord);
+  resetChordButton.setVisible(chord);
   for (auto& k : knobs) k.setVisible(!seq);
   for (auto& l : knobLabels) l.setVisible(!seq);
   for (auto& l : knobValues) l.setVisible(!seq);
   attachKnobs();
-  const auto& spNow = pages[static_cast<size_t>(page)].subpages[static_cast<size_t>(currentSub[static_cast<size_t>(page)])];
-  if (spNow.params[static_cast<size_t>(cursorCell)] == nullptr) cursorCell = 0;
+  if (currentSubpage().params[static_cast<size_t>(cursorCell)] == nullptr) cursorCell = 0;
   setCursorCell(cursorCell);
+  resized();
   updateLcd();
   repaint();
 }
 
 void AmbikaEditor::attachKnobs() {
-  const auto& sp = pages[static_cast<size_t>(currentPage)].subpages[static_cast<size_t>(currentSub[static_cast<size_t>(currentPage)])];
-  pageTitle.setText(sp.title.toUpperCase(), juce::dontSendNotification);
+  const auto& sp = currentSubpage();
+  pageTitle.setText(juce::String(sp.title).toUpperCase(), juce::dontSendNotification);
   touchedParam = nullptr;
-  for (size_t i = 0; i < 8; ++i) {
+  for (size_t i = 0; i < kKnobsPerSubpage; ++i) {
     knobAttachments[i].reset();
     const char* id = sp.params[i];
     auto& k = knobs[i];
     k.onDragStart = nullptr;
     k.onValueChange = nullptr;
-    if (id != nullptr) {
+    if (id == nullptr) {
+      k.setEnabled(false);
+      k.setAlpha(0.25f);
+      knobLabels[i].setText({}, juce::dontSendNotification);
+      continue;
+    }
+    k.setEnabled(true);
+    k.setAlpha(1.0f);
+    if (isChordId(id)) {
+      // Chord values are not APVTS parameters: the knob writes them directly.
+      const juce::String key = chordKey(id);
+      double lo = 0, hi = 127;
+      if (key == "step") hi = ambika::kChordSteps - 1;
+      else if (key == "slen") { lo = 1; hi = ambika::kChordSteps; }
+      else if (key == "vel") { lo = 1; hi = 127; }
+      else if (key == "len") { lo = 1; hi = ambika::kChordMaxLength; }
+      k.setRange(lo, hi, 1.0);
+      k.setValue(getChordValue(id), juce::dontSendNotification);
+      k.onDragStart = [this, i] { setCursorCell(static_cast<int>(i)); };
+      k.onValueChange = [this, id, &k] { setChordValue(id, juce::roundToInt(k.getValue())); };
+      knobLabels[i].setText(chordShortName(id), juce::dontSendNotification);
+    } else {
       knobAttachments[i] = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(proc.state(), id, k);
       const ParamDef* def = findParam(id);
       k.onDragStart = [this, def, i] { touchedParam = def; touchedTicks = 45; setCursorCell(static_cast<int>(i)); };
       k.onValueChange = [this, def] { touchedParam = def; touchedTicks = 45; };
-      k.setEnabled(true);
-      k.setAlpha(1.0f);
-      const ParamDef* d = findParam(id);
-      knobLabels[i].setText(d ? juce::String(d->shortName).toUpperCase() : juce::String(), juce::dontSendNotification);
-    } else {
-      k.setEnabled(false);
-      k.setAlpha(0.25f);
-      knobLabels[i].setText({}, juce::dontSendNotification);
+      knobLabels[i].setText(def ? juce::String(def->shortName).toUpperCase() : juce::String(), juce::dontSendNotification);
     }
   }
 }
 
 void AmbikaEditor::updateLcd() {
-  const auto& sp = pages[static_cast<size_t>(currentPage)].subpages[static_cast<size_t>(currentSub[static_cast<size_t>(currentPage)])];
+  const auto& sp = currentSubpage();
   juce::String lines[2];
   if (pages[static_cast<size_t>(currentPage)].button == "SEQ") {
     auto v = [this](const char* id) { return juce::roundToInt(proc.state().getRawParameterValue(id)->load()); };
@@ -560,20 +686,39 @@ void AmbikaEditor::updateLcd() {
                ("len2" + juce::String(v("seq2_len")).paddedLeft(' ', 4)).paddedRight(' ', 10) +
                ("lenp" + juce::String(v("patt_len")).paddedLeft(' ', 4)).paddedRight(' ', 10) +
                (proc.lastMidiNote.load() >= 0 ? "key " + juce::MidiMessage::getMidiNoteName(proc.lastMidiNote.load(), true, true, 4) : juce::String());
+  } else if (onChordPage()) {
+    const auto seq = proc.chordSequence();
+    const ambika::ChordStep& st = seq.step[selectedStep];
+    juce::String notes;
+    for (uint8_t n : st.note)
+      if (n) notes += juce::MidiMessage::getMidiNoteName(n, true, true, 4) + " ";
+    if (notes.isEmpty()) notes = "rest";
+    lines[0] = ("STEP " + juce::String(selectedStep + 1).paddedLeft('0', 2) + "/" + juce::String(seq.length) +
+                "   NOTES " + notes.trimEnd()).paddedRight(' ', 40);
+    const int oct = juce::roundToInt(proc.state().getRawParameterValue(pid::chordOctave)->load());
+    const bool run = juce::roundToInt(proc.state().getRawParameterValue(pid::chordRun)->load()) == 1;
+    lines[1] = ("VEL " + juce::String(st.velocity) + "   LEN " + juce::String(st.length) + "   OCT " +
+                (oct > 0 ? "+" : "") + juce::String(oct) + "   " + (run ? "RUN" : "STOP") +
+                (run && proc.chordPlaybackStep() >= 0 ? "  play " + juce::String(proc.chordPlaybackStep() + 1) : juce::String()))
+                   .paddedRight(' ', 40);
   } else {
-    for (int i = 0; i < 8; ++i) {
-      const char* id = sp.params[static_cast<size_t>(i)];
+    for (size_t i = 0; i < kKnobsPerSubpage; ++i) {
+      const char* id = sp.params[i];
       juce::String cell;
       if (id != nullptr) {
-        if (const ParamDef* d = findParam(id)) {
+        if (isChordId(id)) {
+          cell = chordShortName(id).substring(0, 4).paddedRight(' ', 5) + chordValueText(id, getChordValue(id)).substring(0, 5);
+        } else if (const ParamDef* d = findParam(id)) {
           int v = juce::roundToInt(proc.state().getRawParameterValue(id)->load());
           juce::String name = juce::String(d->shortName).substring(0, 4).paddedRight(' ', 4);
           juce::String val = formatValue(*d, v).substring(0, 5);
           cell = name + val.paddedLeft(' ', 5);
         }
       }
-      lines[i / 4] += cell.paddedRight(' ', 9) + (i % 4 == 3 ? "" : "|");
+      lines[0] += cell.paddedRight(' ', 10);
     }
+    lines[1] = ("submenu " + juce::String(currentPageSub() + 1) + " of " + juce::String(static_cast<int>(pages[static_cast<size_t>(currentPage)].subpages.size())))
+                   .paddedRight(' ', 40);
   }
   lcd.setLines(lines[0].paddedRight(' ', 40).substring(0, 40), lines[1].paddedRight(' ', 40).substring(0, 40));
 }
@@ -581,21 +726,28 @@ void AmbikaEditor::updateLcd() {
 void AmbikaEditor::timerCallback() {
   updateLcd();
   // Title line: full name and value of the parameter being edited.
-  const auto& sp = pages[static_cast<size_t>(currentPage)].subpages[static_cast<size_t>(currentSub[static_cast<size_t>(currentPage)])];
+  const auto& sp = currentSubpage();
+  const juce::String title = juce::String(sp.title).toUpperCase();
   if (touchedParam != nullptr && touchedTicks > 0) {
     --touchedTicks;
     int v = juce::roundToInt(proc.state().getRawParameterValue(touchedParam->id)->load());
-    pageTitle.setText(sp.title.toUpperCase() + "   >   " + juce::String(touchedParam->longName).toUpperCase() +
+    pageTitle.setText(title + "   >   " + juce::String(touchedParam->longName).toUpperCase() +
                       ":  " + formatValue(*touchedParam, v), juce::dontSendNotification);
   } else {
-    pageTitle.setText(sp.title.toUpperCase(), juce::dontSendNotification);
+    pageTitle.setText(title, juce::dontSendNotification);
   }
-  for (size_t i = 0; i < 8; ++i) {
+  for (size_t i = 0; i < kKnobsPerSubpage; ++i) {
     const char* id = sp.params[i];
     juce::String text;
-    if (id != nullptr)
+    if (id != nullptr && isChordId(id)) {
+      const int v = getChordValue(id);
+      // Keep the knob in step with the grid, but never fight the user's drag.
+      if (!knobs[i].isMouseButtonDown()) knobs[i].setValue(v, juce::dontSendNotification);
+      text = chordValueText(id, v);
+    } else if (id != nullptr) {
       if (const ParamDef* d = findParam(id))
         text = formatValue(*d, juce::roundToInt(proc.state().getRawParameterValue(id)->load()));
+    }
     knobValues[i].setText(text, juce::dontSendNotification);
   }
   bool dirty = false;
@@ -609,8 +761,10 @@ void AmbikaEditor::timerCallback() {
   }
   if (presetBox.getSelectedId() != proc.getCurrentProgram() + 1)
     presetBox.setSelectedId(proc.getCurrentProgram() + 1, juce::dontSendNotification);
+  chordInfo.setText(proc.chordSequenceEdited() ? "CHORD PRESET: EDITED" : "CHORD PRESET: BUILT-IN", juce::dontSendNotification);
   if (dirty) repaint(getLocalBounds().withTrimmedLeft(660));
   if (seqEditor.isVisible()) seqEditor.repaint();
+  if (chordGrid.isVisible()) chordGrid.repaint();
 }
 
 void AmbikaEditor::paint(juce::Graphics& g) {
@@ -647,12 +801,14 @@ void AmbikaEditor::paint(juce::Graphics& g) {
     if (on) {
       g.setColour(kAccent.withAlpha(0.3f));
       g.fillEllipse(led.expanded(3));
-      // Sub-page dots.
+      // Submenu dots.
       int n = static_cast<int>(pages[i].subpages.size());
       if (n > 1) {
+        const float dot = 4.0f, gap = 3.0f;
+        const float x0 = b.getCentreX() - n * (dot + gap) / 2.0f;
         for (int s = 0; s < n; ++s) {
           g.setColour(s == currentSub[i] ? kInk : kInkDim.withAlpha(0.4f));
-          g.fillEllipse(b.getX() + 6 + s * 7.0f, b.getBottom() + 4, 4, 4);
+          g.fillEllipse(x0 + s * (dot + gap), b.getBottom() + 4, dot, dot);
         }
       }
     }
@@ -695,16 +851,28 @@ void AmbikaEditor::resized() {
   encoder.setBounds(574, 74, 72, 72);
   encoderLabel.setBounds(574, 148, 72, 14);
   pageTitle.setBounds(28, 52, 600, 18);
-  const int knobW = 620 / 8;
-  for (int i = 0; i < 8; ++i) {
-    knobs[static_cast<size_t>(i)].setBounds(24 + i * knobW + 6, 200, knobW - 12, knobW - 12);
-    knobLabels[static_cast<size_t>(i)].setBounds(24 + i * knobW, 182, knobW, 16);
-    knobValues[static_cast<size_t>(i)].setBounds(24 + i * knobW, 266, knobW, 16);
+  const int cellW = 620 / kKnobsPerSubpage;
+  if (onChordPage()) {
+    // The grid takes the top of the content area; step knobs sit below it.
+    chordGrid.setBounds(24, 176, 620, 170);
+    for (int i = 0; i < kKnobsPerSubpage; ++i) {
+      const int x = 24 + i * cellW;
+      knobs[static_cast<size_t>(i)].setBounds(x + (cellW - 80) / 2, 368, 80, 80);
+      knobLabels[static_cast<size_t>(i)].setBounds(x, 352, cellW, 16);
+      knobValues[static_cast<size_t>(i)].setBounds(x, 452, cellW, 16);
+    }
+  } else {
+    seqEditor.setBounds(24, 178, 620, 186);
+    for (int i = 0; i < kKnobsPerSubpage; ++i) {
+      const int x = 24 + i * cellW;
+      knobs[static_cast<size_t>(i)].setBounds(x + (cellW - 120) / 2, 204, 120, 120);
+      knobLabels[static_cast<size_t>(i)].setBounds(x, 182, cellW, 16);
+      knobValues[static_cast<size_t>(i)].setBounds(x, 330, cellW, 16);
+    }
   }
-  seqEditor.setBounds(24, 178, 620, 186);
-  const int btnW = 620 / 8;
+  const int btnW = 620 / static_cast<int>(pageButtons.size());
   for (size_t i = 0; i < pageButtons.size(); ++i)
-    pageButtons[i]->setBounds(24 + static_cast<int>(i) * btnW + 4, 400, btnW - 8, 32);
+    pageButtons[i]->setBounds(24 + static_cast<int>(i) * btnW + 3, 470, btnW - 6, 32);
 
   presetBox.setBounds(676, 70, 268, 26);
   prevButton.setBounds(676, 104, 30, 26);
@@ -717,4 +885,6 @@ void AmbikaEditor::resized() {
     setupLabels[static_cast<size_t>(i)].setBounds(676 + i * 68, 296, 64, 14);
     setupKnobs[static_cast<size_t>(i)].setBounds(676 + i * 68, 310, 64, 78);
   }
+  chordInfo.setBounds(676, 398, 268, 14);
+  resetChordButton.setBounds(676, 416, 268, 26);
 }

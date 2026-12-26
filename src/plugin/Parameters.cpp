@@ -160,6 +160,8 @@ static std::vector<ParamDef> buildDefs() {
   d.push_back({pid::grooveAmount, "amnt", "Groove Amount", PLUG, 0, 127, 0, Unit::Raw, -1});
   d.push_back({pid::latch, "ltch", "Clock Latch", PLUG, 0, 8, 4, Unit::Int, -1});
   d.push_back({pid::midiChannel, "chan", "MIDI Channel", PLUG, 0, 16, 0, Unit::MidiChannel, -1});
+  d.push_back({pid::chordRun, "seq ", "Chord Sequencer", PLUG, 0, 1, 0, Unit::Boolean, -1});
+  d.push_back({pid::chordOctave, "oct ", "Sequencer Octave", PLUG, -3, 3, 0, Unit::Int, -1});
   return d;
 }
 

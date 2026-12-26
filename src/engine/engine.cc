@@ -136,7 +136,8 @@ void Engine::ClockTick(bool internal) {
   if (!running_) return;
   part_.Clock();
   if (internal) {
-    if (part_.num_pressed_keys() == 0) ++idle_ticks_;
+    // A running chord sequencer keeps the clock alive without held keys.
+    if (part_.num_pressed_keys() == 0 && !part_.chord_running()) ++idle_ticks_;
     else idle_ticks_ = 0;
     if (idle_ticks_ > settings_.clock_release * 24) Stop();
   }

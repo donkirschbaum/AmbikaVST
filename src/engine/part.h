@@ -4,6 +4,7 @@
 #pragma once
 
 #include "avr_compat.h"
+#include "chord_sequencer.h"
 #include "patch.h"
 #include "voicecard.h"
 
@@ -140,6 +141,12 @@ class Part {
   uint8_t lfo_value(uint8_t i) const { return lfo_previous_values_[i]; }
   uint8_t step(uint8_t i) const { return sequencer_step_[i]; }
 
+  // Internal chord sequencer (plugin feature). It plays on the same clock as the
+  // firmware sequencers. octave_shift moves the whole grid by octaves.
+  void SetChordSequencer(const ChordSequence& seq, int octave_shift, bool running);
+  bool chord_running() const { return chord_running_; }
+  int chord_step() const { return chord_step_; }
+
   Patch* mutable_patch() { return &patch_; }
   PartData* mutable_data() { return &data_; }
   const Patch& patch() const { return patch_; }
@@ -151,6 +158,8 @@ class Part {
   void TouchLfos();
   void RetriggerLfos();
   void ClockSequencer();
+  void ClockChordSequencer();
+  void ReleaseChordNotes();
   void ClockArpeggiator();
   void StartArpeggio();
   void StepArpeggio();
@@ -190,6 +199,13 @@ class Part {
   uint8_t arp_divider_ = 0xff;
   uint8_t arp_direction_setting_ = 0xff;
   uint8_t lfo_rates_[kNumLfos];
+
+  ChordSequence chord_;
+  int8_t chord_octave_ = 0;
+  bool chord_running_ = false;
+  int8_t chord_step_ = -1;
+  uint8_t chord_ticks_left_ = 0;
+  uint8_t chord_sounding_[kChordNotes] = {};
 };
 
 }  // namespace ambika
