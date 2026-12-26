@@ -5,6 +5,7 @@
 #include "Presets.h"
 
 #include <algorithm>
+#include <array>
 
 using namespace ambika_plugin;
 
@@ -381,29 +382,79 @@ void PreviewTile::paint(juce::Graphics& g) {
 }
 
 // ------------------------------------------------------------- editor --
-namespace {
-int sectionsHeightFor(int width, const std::vector<ambika_plugin::UiSection>& sections, std::vector<juce::Rectangle<int>>& rects,
-                      std::vector<juce::Rectangle<int>>& knobRects) {
-  const int cellW = 92, cellH = 92, titleH = 22, pad = 10, gap = 12, margin = 16;
-  int x = margin, y = 0, rowH = 0;
-  rects.clear();
-  knobRects.clear();
-  for (const auto& s : sections) {
+int AmbikaEditor::layoutMainGrid(int width) {
+  constexpr int cellW = 92, cellH = 92, titleH = 22, pad = 10, gap = 12, margin = 16, blockHeaderH = 38;
+  using ambika_plugin::UiSection;
+  const auto& sections = ambika_plugin::mainSections();
+  auto sectionW = [](const UiSection& s) { return s.columns * cellW + 2 * pad; };
+  auto sectionH = [](const UiSection& s) {
     const int n = static_cast<int>(s.params.size());
+    return titleH + ((n + s.columns - 1) / s.columns) * cellH + pad;
+  };
+  // Block size: the widest page row and the tallest page, so switching pages never moves other sections.
+  std::array<int, 3> pageRowW{}, pageRowH{};
+  for (const auto& s : sections) {
+    if (s.page < 0) continue;
+    pageRowW[static_cast<size_t>(s.page)] += sectionW(s) + (pageRowW[static_cast<size_t>(s.page)] ? gap : 0);
+    pageRowH[static_cast<size_t>(s.page)] = std::max(pageRowH[static_cast<size_t>(s.page)], sectionH(s));
+  }
+  int blockInnerW = 0, blockInnerH = 0;
+  for (size_t p = 0; p < 3; ++p) {
+    blockInnerW = std::max(blockInnerW, pageRowW[p]);
+    blockInnerH = std::max(blockInnerH, pageRowH[p]);
+  }
+  const int blockW = blockInnerW + 2 * pad, blockH = blockHeaderH + blockInnerH + pad;
+
+  auto cellIndex = [this](const char* id) {
+    for (size_t i = 0; i < sectionKnobParam.size(); ++i)
+      if (sectionKnobParam[i] == id) return static_cast<int>(i);
+    return -1;
+  };
+  auto placeKnobs = [&](const UiSection& s, int sx, int sy, bool visible) {
     const int cols = s.columns;
-    const int rows = (n + cols - 1) / cols;
-    const int w = cols * cellW + 2 * pad;
-    const int h = titleH + rows * cellH + pad;
+    for (size_t i = 0; i < s.params.size(); ++i) {
+      const int idx = cellIndex(s.params[i]);
+      if (idx < 0) continue;
+      const juce::Rectangle<int> r(sx + pad + (static_cast<int>(i) % cols) * cellW, sy + titleH + (static_cast<int>(i) / cols) * cellH, cellW, cellH);
+      sectionKnobRects[static_cast<size_t>(idx)] = r;
+      sectionKnobs[static_cast<size_t>(idx)]->setBounds(r);
+      sectionKnobs[static_cast<size_t>(idx)]->setVisible(visible);
+    }
+  };
+
+  sectionBoxes.clear();
+  sectionKnobRects.assign(sectionKnobs.size(), {});
+  int x = margin, y = 0, rowH = 0;
+  for (const auto& s : sections) {
+    if (s.page >= 0) continue;  // placed inside the block below
+    if (s.page == -2) {
+      if (x + blockW > width - margin) { x = margin; y += rowH + gap; rowH = 0; }
+      sectionBoxes.push_back({juce::Rectangle<int>(x, y, blockW, blockH), juce::String()});
+      for (size_t p = 0; p < 3; ++p) {
+        pageButtons[p].setBounds(x + pad + static_cast<int>(p) * 118, y + 7, 110, 24);
+        int px = x + pad;
+        for (const auto& ps : sections) {
+          if (ps.page != static_cast<int>(p)) continue;
+          const bool current = static_cast<int>(p) == currentPage;
+          if (current) sectionBoxes.push_back({juce::Rectangle<int>(px, y + blockHeaderH, sectionW(ps), sectionH(ps)), juce::String(ps.title)});
+          placeKnobs(ps, px, y + blockHeaderH, current);
+          px += sectionW(ps) + gap;
+        }
+      }
+      x += blockW + gap;
+      rowH = std::max(rowH, blockH);
+      continue;
+    }
+    const int w = sectionW(s), h = sectionH(s);
     if (x + w > width - margin) { x = margin; y += rowH + gap; rowH = 0; }
-    rects.push_back({x, y, w, h});
-    for (int i = 0; i < n; ++i)
-      knobRects.push_back({x + pad + (i % cols) * cellW, y + titleH + (i / cols) * cellH, cellW, cellH});
+    sectionBoxes.push_back({juce::Rectangle<int>(x, y, w, h), juce::String(s.title)});
+    placeKnobs(s, x, y, true);
     x += w + gap;
     rowH = std::max(rowH, h);
   }
   return y + rowH + margin;
 }
-}  // namespace
+
 
 AmbikaEditor::AmbikaEditor(AmbikaProcessor& p)
     : AudioProcessorEditor(&p),
@@ -475,12 +526,27 @@ AmbikaEditor::AmbikaEditor(AmbikaProcessor& p)
   addAndMakeVisible(mainView);
   mainView.setViewedComponent(&mainPanel, false);
   mainView.setScrollBarsShown(true, false);
+  static const char* const pageNames[3] = {"OSC", "ENVELOPE", "LFO"};
+  for (size_t i = 0; i < 3; ++i) {
+    pageButtons[i].setButtonText(pageNames[i]);
+    pageButtons[i].setClickingTogglesState(true);
+    pageButtons[i].setRadioGroupId(7);
+    pageButtons[i].setToggleState(i == 0, juce::dontSendNotification);
+    pageButtons[i].onClick = [this, i] {
+      currentPage = static_cast<int>(i);
+      for (size_t j = 0; j < 3; ++j) pageButtons[j].setToggleState(j == i, juce::dontSendNotification);
+      layoutMainGrid(kWidth);
+      repaint();
+    };
+    mainPanel.addAndMakeVisible(pageButtons[i]);
+  }
   for (const auto& section : ambika_plugin::mainSections()) {
     for (const char* id : section.params) {
       const ParamDef* d = findParam(id);
       auto cell = std::make_unique<KnobCell>(p, id, d ? juce::String(d->longName) : juce::String(id));
       cell->onTouch = [this](const char*, juce::String t) { readout.setText(t, juce::dontSendNotification); };
       mainPanel.addAndMakeVisible(*cell);
+      sectionKnobParam.push_back(id);
       sectionKnobs.push_back(std::move(cell));
     }
   }
@@ -576,7 +642,7 @@ AmbikaEditor::AmbikaEditor(AmbikaProcessor& p)
   overlay.addChildComponent(chordInfo);
 
   // Size the window to fit the sections.
-  const int mainH = sectionsHeightFor(kWidth, ambika_plugin::mainSections(), sectionBounds, sectionKnobRects);
+  const int mainH = layoutMainGrid(kWidth);
   mainContentH = mainH;
   setSize(kWidth, kMainTop + std::min(mainH, kMaxBodyH) + kBottomBar);
   layoutMain();
@@ -630,7 +696,7 @@ void AmbikaEditor::layoutMain() {
   mainPanel.setBounds(0, 0, w, std::max(mainContentH, bodyH));
   overlay.setBounds(0, kMainTop, w, bodyH);
   // Knobs in mainPanel coordinates.
-  for (size_t i = 0; i < sectionKnobs.size() && i < sectionKnobRects.size(); ++i) sectionKnobs[i]->setBounds(sectionKnobRects[i]);
+  layoutMainGrid(w);
 
   // Overlay layout (origin: overlay top-left).
   closeButton.setBounds(w - 130, 10, 110, 30);
@@ -765,16 +831,16 @@ void AmbikaEditor::paint(juce::Graphics& g) {
 
   if (currentView == View::none) {
     // Section boxes with titles.
-    const auto& sections = ambika_plugin::mainSections();
-    for (size_t i = 0; i < sections.size() && i < sectionBounds.size(); ++i) {
-      auto b = sectionBounds[i].translated(0, kMainTop).toFloat();
+    for (const auto& box : sectionBoxes) {
+      auto b = box.first.translated(0, kMainTop).toFloat();
       g.setColour(juce::Colour(0xff17181a));
       g.fillRoundedRectangle(b, 6.0f);
       g.setColour(juce::Colour(0xff2f3236));
       g.drawRoundedRectangle(b.reduced(0.5f), 6.0f, 1.0f);
       g.setColour(kInkDim);
       g.setFont(juce::FontOptions(10.0f, juce::Font::bold));
-      g.drawText(sections[i].title, b.reduced(10.0f, 0.0f).withHeight(20.0f).translated(0, 2.0f), juce::Justification::centredLeft);
+      if (box.second.isNotEmpty())
+        g.drawText(box.second, b.reduced(10.0f, 0.0f).withHeight(20.0f).translated(0, 2.0f), juce::Justification::centredLeft);
     }
   } else {
     g.setColour(juce::Colour(0xff17181a));

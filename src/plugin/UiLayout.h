@@ -17,21 +17,23 @@ struct UiSection {
   const char* title;
   int columns;                      // knobs per row
   std::vector<const char*> params;  // APVTS parameter ids
+  int page = -1;                    // -1: plain section; 0..2: page inside the OSC/ENV/LFO block; -2: the block itself
 };
 
 // The main panel, in reading order.
 inline const std::vector<UiSection>& mainSections() {
   static const std::vector<UiSection> s = {
-    {"OSC 1", 4, {"osc1_shape", "osc1_param", "osc1_range", "osc1_tune"}},
-    {"OSC 2", 4, {"osc2_shape", "osc2_param", "osc2_range", "osc2_tune"}},
+    {"", 0, {}, -2},  // combined OSC / ENVELOPE / LFO block, see pages below
+    {"OSC 1", 4, {"osc1_shape", "osc1_param", "osc1_range", "osc1_tune"}, 0},
+    {"OSC 2", 4, {"osc2_shape", "osc2_param", "osc2_range", "osc2_tune"}, 0},
     {"MIXER", 4, {"mix_balance", "mix_op", "mix_amount", "noise_level", "sub_shape", "sub_level", "fuzz", "crush"}},
     {"FILTER", 4, {"cutoff", "resonance", "filter_mode", "drive", "filter_env", "filter_lfo", "board"}},
-    {"ENVELOPE 1", 4, {"env1_attack", "env1_decay", "env1_sustain", "env1_release"}},
-    {"ENVELOPE 2", 4, {"env2_attack", "env2_decay", "env2_sustain", "env2_release"}},
-    {"ENVELOPE 3", 4, {"env3_attack", "env3_decay", "env3_sustain", "env3_release"}},
-    {"LFO 1", 3, {"lfo1_shape", "lfo1_rate", "lfo1_sync"}},
-    {"LFO 2", 3, {"lfo2_shape", "lfo2_rate", "lfo2_sync"}},
-    {"LFO 3", 3, {"lfo3_shape", "lfo3_rate", "lfo3_sync"}},
+    {"ENVELOPE 1", 4, {"env1_attack", "env1_decay", "env1_sustain", "env1_release"}, 1},
+    {"ENVELOPE 2", 4, {"env2_attack", "env2_decay", "env2_sustain", "env2_release"}, 1},
+    {"ENVELOPE 3", 4, {"env3_attack", "env3_decay", "env3_sustain", "env3_release"}, 1},
+    {"LFO 1", 3, {"lfo1_shape", "lfo1_rate", "lfo1_sync"}, 2},
+    {"LFO 2", 3, {"lfo2_shape", "lfo2_rate", "lfo2_sync"}, 2},
+    {"LFO 3", 3, {"lfo3_shape", "lfo3_rate", "lfo3_sync"}, 2},
     {"VOICE LFO", 2, {"vlfo_shape", "vlfo_rate"}},
     {"MODIFIER 1", 3, {"modif1_in1", "modif1_in2", "modif1_op"}},
     {"MODIFIER 2", 3, {"modif2_in1", "modif2_in2", "modif2_op"}},

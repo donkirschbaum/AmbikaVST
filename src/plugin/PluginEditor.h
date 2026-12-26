@@ -5,6 +5,8 @@
 
 #include <juce_audio_utils/juce_audio_utils.h>
 
+#include <utility>
+
 #include "PluginProcessor.h"
 #include "UiLayout.h"
 
@@ -126,8 +128,12 @@ class AmbikaEditor : public juce::AudioProcessorEditor, private juce::Timer {
   juce::Component mainPanel;
   int mainContentH = 0;
   std::vector<std::unique_ptr<KnobCell>> sectionKnobs;
-  std::vector<juce::Rectangle<int>> sectionBounds;      // section boxes, in mainPanel coordinates
+  std::vector<juce::String> sectionKnobParam;  // parameter id of each knob cell, same order
+  std::vector<std::pair<juce::Rectangle<int>, juce::String>> sectionBoxes;  // boxes (rect, title) in mainPanel coordinates
   std::vector<juce::Rectangle<int>> sectionKnobRects;   // knob cells, in mainPanel coordinates
+  juce::TextButton pageButtons[3];  // OSC / ENVELOPE / LFO switch inside the combined block
+  int currentPage = 0;
+  int layoutMainGrid(int width);    // places sections, knobs and page buttons; returns the content height
 
   // Full views, shown in the overlay instead of the main panel.
   juce::Component overlay;
