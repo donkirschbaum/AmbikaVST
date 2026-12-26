@@ -1,16 +1,12 @@
-// Ambika VST - editor. Mimics the Ambika workflow: a 40x2 character LCD,
-// 4 pots per submenu, page buttons (pressing a page again cycles through its
-// submenus), voicecard activity LEDs, and the chord sequencer grid. GPL v3.
+// Ambika VST - editor. Every synth parameter is a visible knob in the panel
+// sections. The modulation matrix, the sequencer and the chord sequencer open as
+// full views from the tiles. GPL v3.
 #pragma once
 
 #include <juce_audio_utils/juce_audio_utils.h>
 
 #include "PluginProcessor.h"
 #include "UiLayout.h"
-
-using ambika_plugin::UiPage;
-using ambika_plugin::UiSubpage;
-using ambika_plugin::kKnobsPerSubpage;
 
 class AmbikaLookAndFeel : public juce::LookAndFeel_V4 {
  public:
@@ -21,47 +17,13 @@ class AmbikaLookAndFeel : public juce::LookAndFeel_V4 {
                             bool highlighted, bool down) override;
 };
 
-class LcdDisplay : public juce::Component {
- public:
-  void setLines(const juce::String& a, const juce::String& b) {
-    if (a != line1 || b != line2) { line1 = a; line2 = b; repaint(); }
-  }
-  // Cursor on one of the parameter cells (-1 = none).
-  void setCursor(int cell) { if (cell != cursor) { cursor = cell; repaint(); } }
-  void paint(juce::Graphics&) override;
-  void mouseDown(const juce::MouseEvent&) override;
-  std::function<void(int)> onCellClicked;
- private:
-  juce::String line1, line2;
-  int cursor = -1;
-};
-
-// The Ambika's clickable endless encoder: turn = step the value under the
-// cursor, push = move the cursor to the next parameter.
-class EncoderKnob : public juce::Component {
- public:
-  void paint(juce::Graphics&) override;
-  void mouseDown(const juce::MouseEvent&) override;
-  void mouseDrag(const juce::MouseEvent&) override;
-  void mouseUp(const juce::MouseEvent&) override;
-  void mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
-  std::function<void(int)> onTurn;
-  std::function<void()> onPush;
- private:
-  float angle = 0.0f;
-  float dragAccumulator = 0.0f;
-  int lastY = 0;
-  bool dragged = false;
-  bool pressed = false;
-  float wheelAccumulator = 0.0f;
-};
-
+// Firmware sequencer editor (Seq 1, Seq 2 and the note pattern).
 class SequenceEditor : public juce::Component {
  public:
   explicit SequenceEditor(AmbikaProcessor& p) : proc(p) {}
   void paint(juce::Graphics&) override;
   void mouseDown(const juce::MouseEvent&) override;
-  void mouseDrag(const juce::MouseEvent&) override;
+  void mouseDrag(const juce::MouseEvent& e) override;
   void mouseUp(const juce::MouseEvent&) override { dragRow = -1; }
  private:
   void edit(const juce::MouseEvent&, bool initial);
@@ -70,9 +32,9 @@ class SequenceEditor : public juce::Component {
   int dragRow = -1;
 };
 
-// The chord sequencer grid: one column per step. Shows the chord notes, the
-// velocity bar and the step length; the playing step is lit. Click selects a
-// step, dragging the selected column changes its velocity.
+// Chord sequencer grid: one column per step with chord notes, velocity bar and
+// step length. The playing step is lit. Click selects a step, dragging the
+// selected column changes its velocity.
 class ChordGrid : public juce::Component {
  public:
   explicit ChordGrid(AmbikaProcessor& p) : proc(p) {}
@@ -86,6 +48,44 @@ class ChordGrid : public juce::Component {
   AmbikaProcessor& proc;
 };
 
+// One knob with its name above and its value below. Either bound to an APVTS
+// parameter, or (chord sequencer values) driven by the get/set callbacks.
+class KnobCell : public juce::Component {
+ public:
+  KnobCell(AmbikaProcessor& p, const char* paramId, juce::String name);
+  KnobCell(juce::String name, double lo, double hi, std::function<int()> get, std::function<void(int)> set,
+           std::function<juce::String(int)> text);
+  void resized() override;
+  void refresh();  // updates the value text and, for chord values, the knob
+  std::function<void(const char*, juce::String)> onTouch;
+  juce::Slider& slider() { return knob; }
+
+ private:
+  AmbikaProcessor* proc = nullptr;
+  juce::String paramId;
+  juce::Label nameLabel, valueLabel;
+  juce::Slider knob;
+  std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
+  std::function<int()> getter;
+  std::function<void(int)> setter;
+  std::function<juce::String(int)> textFn;
+};
+
+// Compact tile on the panel that shows a preview and opens its full view.
+class PreviewTile : public juce::Component {
+ public:
+  enum class Kind { matrix, chord, sequencer };
+  PreviewTile(AmbikaProcessor& p, Kind k, juce::String caption) : proc(p), kind(k), title(std::move(caption)) {}
+  void paint(juce::Graphics&) override;
+  void mouseUp(const juce::MouseEvent&) override { if (onOpen) onOpen(); }
+  std::function<void()> onOpen;
+  Kind kind;
+
+ private:
+  AmbikaProcessor& proc;
+  juce::String title;
+};
+
 class AmbikaEditor : public juce::AudioProcessorEditor, private juce::Timer {
  public:
   explicit AmbikaEditor(AmbikaProcessor&);
@@ -94,60 +94,65 @@ class AmbikaEditor : public juce::AudioProcessorEditor, private juce::Timer {
   void resized() override;
 
  private:
-
+  enum class View { none, matrix, sequencer, chord };
   void timerCallback() override;
-  void selectPage(int page, bool cycle);
-  void attachKnobs();
-  void updateLcd();
+  void openView(View v);
+  void layoutMain();
   void refreshPresetBox();
-  bool onChordPage() const;
   void selectChordStep(int step);
   int getChordValue(const char* id) const;
   void setChordValue(const char* id, int value);
   juce::String chordValueText(const char* id, int value) const;
   juce::String chordShortName(const char* id) const;
-  int currentPageSub() const { return currentSub[static_cast<size_t>(currentPage)]; }
-  const UiSubpage& currentSubpage() const;
+  void setReadout(const char* id, juce::String text);
 
   AmbikaProcessor& proc;
   AmbikaLookAndFeel lnf;
-  LcdDisplay lcd;
-  EncoderKnob encoder;
-  juce::Label encoderLabel;
-  int cursorCell = 0;
-  void encoderTurn(int steps);
-  void encoderPush();
-  void setCursorCell(int cell);
-  juce::Label pageTitle;
-  std::array<juce::Slider, kKnobsPerSubpage> knobs;
-  std::array<juce::Label, kKnobsPerSubpage> knobLabels;
-  std::array<juce::Label, kKnobsPerSubpage> knobValues;
-  std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>, kKnobsPerSubpage> knobAttachments;
-  std::vector<std::unique_ptr<juce::TextButton>> pageButtons;
-  std::vector<UiPage> pages;
-  int currentPage = 0;
-  std::vector<int> currentSub;
 
-  SequenceEditor seqEditor;
-  ChordGrid chordGrid;
-  int selectedStep = 0;
-  juce::Label chordInfo;
-  juce::TextButton resetChordButton{"Reset chord"};
-
+  // Top bar.
   juce::ComboBox presetBox;
-  juce::TextButton prevButton{"<"}, nextButton{">"}, loadButton{"Load"}, saveButton{"Save"},
-      randomButton{"Random"};
-  juce::ComboBox boardBox;
-  std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> boardAttachment;
-  std::array<juce::Slider, 4> setupKnobs;
-  std::array<juce::Label, 4> setupLabels;
-  std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>, 4> setupAttachments;
+  juce::TextButton prevButton{"<"}, nextButton{">"}, loadButton{"LOAD"}, saveButton{"SAVE"}, randomButton{"RANDOM"};
+  juce::Label readout;
   std::unique_ptr<juce::FileChooser> chooser;
 
+  // Transport bar.
+  juce::ToggleButton playButton{"PLAY"}, hostButton{"HOST"};
+  std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> playAttachment, hostAttachment;
+  std::unique_ptr<KnobCell> bpmKnob;
+  PreviewTile matrixTile, chordTile, sequencerTile;
+
+  // Main panel: all parameter knobs, grouped in sections.
+  juce::Viewport mainView;   // scrolls the main panel when the window is shorter than the sections
+  juce::Component mainPanel;
+  int mainContentH = 0;
+  std::vector<std::unique_ptr<KnobCell>> sectionKnobs;
+  std::vector<juce::Rectangle<int>> sectionBounds;      // section boxes, in mainPanel coordinates
+  std::vector<juce::Rectangle<int>> sectionKnobRects;   // knob cells, in mainPanel coordinates
+
+  // Full views, shown in the overlay instead of the main panel.
+  juce::Component overlay;
+  juce::TextButton closeButton{"CLOSE"};
+  View currentView = View::none;
+
+  std::vector<std::unique_ptr<juce::ComboBox>> matrixSource, matrixDest;
+  std::vector<std::unique_ptr<juce::Slider>> matrixAmount;
+  std::vector<std::unique_ptr<juce::Label>> matrixLabels;
+  std::vector<std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment>> matrixAttachments;
+  std::vector<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>> matrixSliderAttachments;
+
+  SequenceEditor sequenceEditor{proc};
+  std::vector<std::unique_ptr<KnobCell>> sequencerKnobs;
+
+  ChordGrid chordGrid{proc};
+  std::vector<std::unique_ptr<KnobCell>> chordKnobs;
+  juce::ComboBox chordPresetBox;
+  juce::TextButton chordPrev{"<"}, chordNext{">"}, chordReset{"RESET PRESET"};
+  juce::Label chordInfo;
+  std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> chordPresetAttachment;
+  int selectedStep = 0;
+
+  // LEDs (voicecards and LFOs), as in the hardware.
   std::array<float, 6> ledLevels{};
   std::array<float, 3> lfoLeds{};
-  const ambika_plugin::ParamDef* touchedParam = nullptr;
-  int touchedTicks = 0;
 
-  JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(AmbikaEditor)
 };

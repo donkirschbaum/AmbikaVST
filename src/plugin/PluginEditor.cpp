@@ -1,8 +1,10 @@
-// Ambika VST - editor. GPL v3.
-
+// Ambika VST - editor. Every synth parameter is a visible knob in the panel
+// sections; the modulation matrix, the sequencer and the chord sequencer open as
+// full views from the tiles on the panel. GPL v3.
 #include "PluginEditor.h"
-
 #include "Presets.h"
+
+#include <algorithm>
 
 using namespace ambika_plugin;
 
@@ -15,8 +17,10 @@ const juce::Colour kAccent(0xffe2463a);   // LED red
 const juce::Colour kLcdBack(0xff2747c4);
 const juce::Colour kLcdInk(0xffe9f0ff);
 
-const int kWidth = 980;
-const int kHeight = 520;
+const int kWidth = 1280;
+const int kMainTop = 146;   // y of the sections / overlays below the transport bar
+const int kMaxBodyH = 800;  // tallest main area; taller sections scroll
+const int kBottomBar = 40;  // LED strip at the bottom
 }  // namespace
 
 // ------------------------------------------------------------ look & feel --
@@ -71,116 +75,6 @@ void AmbikaLookAndFeel::drawButtonBackground(juce::Graphics& g, juce::Button& b,
   g.fillRoundedRectangle(r, 3.0f);
   g.setColour(juce::Colours::black);
   g.drawRoundedRectangle(r, 3.0f, 1.0f);
-}
-
-// -------------------------------------------------------------------- LCD --
-void LcdDisplay::paint(juce::Graphics& g) {
-  auto r = getLocalBounds().toFloat();
-  g.setColour(juce::Colour(0xff0c0d0e));
-  g.fillRoundedRectangle(r, 4.0f);
-  auto screen = r.reduced(8.0f);
-  g.setGradientFill(juce::ColourGradient(kLcdBack.brighter(0.15f), screen.getX(), screen.getY(),
-                                         kLcdBack.darker(0.25f), screen.getX(), screen.getBottom(), false));
-  g.fillRect(screen);
-  // Character cells (5x8 dot matrix look).
-  const int cols = 40;
-  float cw = screen.getWidth() / cols;
-  float ch = screen.getHeight() / 2.0f;
-  // Monospace glyphs are ~0.6 em wide: size the font so one fits a cell.
-  float fontHeight = juce::jmin(ch * 0.62f, (cw - 2.0f) / 0.62f);
-  juce::Font font(juce::FontOptions(juce::Font::getDefaultMonospacedFontName(), fontHeight, juce::Font::bold));
-  g.setFont(font);
-  for (int row = 0; row < 2; ++row) {
-    const juce::String& line = row == 0 ? line1 : line2;
-    for (int c = 0; c < cols; ++c) {
-      auto cell = juce::Rectangle<float>(screen.getX() + c * cw, screen.getY() + row * ch, cw, ch).reduced(1.0f, 4.0f);
-      const bool inCursor = cursor >= 0 && row == cursor / 4 && c >= (cursor % 4) * 10 && c < (cursor % 4) * 10 + 9;
-      g.setColour(inCursor ? kLcdInk : kLcdBack.brighter(0.08f));
-      g.fillRect(cell);
-      if (c < line.length() && line[c] != ' ') {
-        g.setColour(inCursor ? kLcdBack.darker(0.2f) : kLcdInk);
-        float baseline = cell.getCentreY() + font.getAscent() * 0.5f - font.getDescent() * 0.35f;
-        g.drawSingleLineText(line.substring(c, c + 1), juce::roundToInt(cell.getCentreX()),
-                             juce::roundToInt(baseline), juce::Justification::horizontallyCentred);
-      }
-    }
-  }
-}
-
-void LcdDisplay::mouseDown(const juce::MouseEvent& e) {
-  auto screen = getLocalBounds().toFloat().reduced(8.0f);
-  int col = static_cast<int>((e.position.x - screen.getX()) / (screen.getWidth() / 40.0f));
-  int row = e.position.y < screen.getCentreY() ? 0 : 1;
-  if (col < 0 || col >= 40 || col % 10 == 9) return;
-  if (onCellClicked) onCellClicked(row * 4 + col / 10);
-}
-
-// ---------------------------------------------------------------- encoder --
-void EncoderKnob::paint(juce::Graphics& g) {
-  auto r = getLocalBounds().toFloat();
-  auto knob = juce::Rectangle<float>(juce::jmin(r.getWidth(), r.getHeight()) - 6.0f,
-                                     juce::jmin(r.getWidth(), r.getHeight()) - 6.0f).withCentre(r.getCentre());
-  auto c = knob.getCentre();
-  float radius = knob.getWidth() * 0.5f;
-  // Knurled skirt.
-  g.setColour(juce::Colour(0xff0b0c0d));
-  g.fillEllipse(knob);
-  g.setColour(juce::Colour(0xff3c3f44));
-  for (int i = 0; i < 36; ++i) {
-    float a = angle + i * juce::MathConstants<float>::twoPi / 36.0f;
-    g.drawLine({c.getPointOnCircumference(radius - 1.0f, a), c.getPointOnCircumference(radius - 6.0f, a)}, 1.4f);
-  }
-  auto cap = knob.reduced(radius * 0.22f);
-  if (pressed) cap = cap.reduced(1.5f);
-  g.setGradientFill(juce::ColourGradient(juce::Colour(0xff8d9096), cap.getX(), cap.getY(),
-                                         juce::Colour(0xff2b2d31), cap.getRight(), cap.getBottom(), false));
-  g.fillEllipse(cap);
-  g.setColour(juce::Colours::black.withAlpha(0.6f));
-  g.drawEllipse(cap, 1.0f);
-  // Dimple.
-  auto dimple = juce::Rectangle<float>(7.0f, 7.0f).withCentre(c.getPointOnCircumference(cap.getWidth() * 0.32f, angle));
-  g.setColour(juce::Colour(0xff1a1b1d));
-  g.fillEllipse(dimple);
-}
-
-void EncoderKnob::mouseDown(const juce::MouseEvent& e) {
-  lastY = e.getPosition().y;
-  dragAccumulator = 0.0f;
-  dragged = false;
-  pressed = true;
-  repaint();
-}
-
-void EncoderKnob::mouseDrag(const juce::MouseEvent& e) {
-  int dy = lastY - e.getPosition().y;
-  lastY = e.getPosition().y;
-  dragAccumulator += static_cast<float>(dy);
-  if (std::abs(e.getDistanceFromDragStart()) > 3) { dragged = true; pressed = false; }
-  const float pixelsPerStep = 7.0f;
-  while (std::abs(dragAccumulator) >= pixelsPerStep) {
-    int step = dragAccumulator > 0 ? 1 : -1;
-    dragAccumulator -= step * pixelsPerStep;
-    angle += step * 0.2f;
-    if (onTurn) onTurn(step);
-  }
-  repaint();
-}
-
-void EncoderKnob::mouseUp(const juce::MouseEvent&) {
-  if (!dragged && onPush) onPush();
-  pressed = false;
-  repaint();
-}
-
-void EncoderKnob::mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails& w) {
-  wheelAccumulator += (w.isReversed ? -w.deltaY : w.deltaY) * 8.0f;
-  while (std::abs(wheelAccumulator) >= 1.0f) {
-    int step = wheelAccumulator > 0 ? 1 : -1;
-    wheelAccumulator -= static_cast<float>(step);
-    angle += step * 0.2f;
-    if (onTurn) onTurn(step);
-  }
-  repaint();
 }
 
 // ------------------------------------------------------- sequence editor --
@@ -369,73 +263,171 @@ void ChordGrid::mouseDrag(const juce::MouseEvent& e) {
   repaint();
 }
 
-// ----------------------------------------------------------------- editor --
+// ---------------------------------------------------------------- knobs --
+KnobCell::KnobCell(AmbikaProcessor& p, const char* id, juce::String name) : proc(&p), paramId(id) {
+  knob.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
+  knob.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
+  knob.setMouseDragSensitivity(220);
+  addAndMakeVisible(knob);
+  attachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(p.state(), id, knob);
+  nameLabel.setText(name.toUpperCase(), juce::dontSendNotification);
+  valueLabel.setText({}, juce::dontSendNotification);
+  for (auto* l : {&nameLabel, &valueLabel}) {
+    l->setJustificationType(juce::Justification::centred);
+    addAndMakeVisible(*l);
+  }
+  nameLabel.setFont(juce::FontOptions(9.0f, juce::Font::bold));
+  nameLabel.setColour(juce::Label::textColourId, kInkDim);
+  valueLabel.setFont(juce::FontOptions(10.0f));
+  valueLabel.setColour(juce::Label::textColourId, kInk);
+  knob.onValueChange = [this] {
+    if (const ParamDef* d = findParam(paramId.toRawUTF8())) {
+      if (onTouch) onTouch(paramId.toRawUTF8(), juce::String(d->longName) + ":  " + formatValue(*d, juce::roundToInt(knob.getValue())));
+    }
+  };
+}
+
+KnobCell::KnobCell(juce::String name, double lo, double hi, std::function<int()> get, std::function<void(int)> set,
+                   std::function<juce::String(int)> text)
+    : getter(std::move(get)), setter(std::move(set)), textFn(std::move(text)) {
+  knob.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
+  knob.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
+  knob.setMouseDragSensitivity(220);
+  knob.setRange(lo, hi, 1.0);
+  addAndMakeVisible(knob);
+  nameLabel.setText(name.toUpperCase(), juce::dontSendNotification);
+  for (auto* l : {&nameLabel, &valueLabel}) {
+    l->setJustificationType(juce::Justification::centred);
+    addAndMakeVisible(*l);
+  }
+  nameLabel.setFont(juce::FontOptions(9.0f, juce::Font::bold));
+  nameLabel.setColour(juce::Label::textColourId, kInkDim);
+  valueLabel.setFont(juce::FontOptions(10.0f));
+  valueLabel.setColour(juce::Label::textColourId, kInk);
+  knob.onValueChange = [this, name] {
+    if (setter) setter(juce::roundToInt(knob.getValue()));
+    if (onTouch && textFn) onTouch(name.toRawUTF8(), name.toUpperCase() + ":  " + textFn(juce::roundToInt(knob.getValue())));
+    refresh();
+  };
+}
+
+void KnobCell::resized() {
+  auto b = getLocalBounds();
+  nameLabel.setBounds(b.removeFromTop(14));
+  valueLabel.setBounds(b.removeFromBottom(14));
+  auto k = b.withSizeKeepingCentre(56, 56);
+  knob.setBounds(k);
+}
+
+void KnobCell::refresh() {
+  if (proc != nullptr) {
+    if (const ParamDef* d = findParam(paramId.toRawUTF8()))
+      valueLabel.setText(formatValue(*d, juce::roundToInt(proc->state().getRawParameterValue(paramId.toRawUTF8())->load())),
+                         juce::dontSendNotification);
+    return;
+  }
+  if (getter && !knob.isMouseButtonDown()) knob.setValue(getter(), juce::dontSendNotification);
+  if (textFn) valueLabel.setText(textFn(getter ? getter() : 0), juce::dontSendNotification);
+}
+
+// ---------------------------------------------------------------- tiles --
+void PreviewTile::paint(juce::Graphics& g) {
+  auto r = getLocalBounds().toFloat().reduced(1.0f);
+  g.setColour(kPanelLight);
+  g.fillRoundedRectangle(r, 6.0f);
+  g.setColour(kInkDim);
+  g.setFont(juce::FontOptions(10.0f, juce::Font::bold));
+  g.drawText(title, r.reduced(8.0f, 4.0f).removeFromTop(14.0f), juce::Justification::centredLeft);
+  auto area = r.reduced(8.0f, 4.0f).withTrimmedTop(18.0f);
+  g.setFont(juce::FontOptions(11.0f));
+  g.setColour(kInk);
+  switch (kind) {
+    case Kind::matrix: {
+      int shown = 0;
+      auto raw = [this](const juce::String& id) { return juce::roundToInt(proc.state().getRawParameterValue(id.toRawUTF8())->load()); };
+      for (int slot = 1; slot <= 14 && shown < 3; ++slot) {
+        const juce::String n = juce::String(slot);
+        const int amt = raw("mod" + n + "_amt");
+        if (amt == 0) continue;
+        const int src = raw("mod" + n + "_src");
+        const int dst = raw("mod" + n + "_dst");
+        g.drawText(formatValue(*findParam("mod" + n + "_src"), src) + "  >  " + formatValue(*findParam("mod" + n + "_dst"), dst) +
+                       "  " + juce::String(amt),
+                   area.removeFromTop(16.0f), juce::Justification::centredLeft);
+        ++shown;
+      }
+      if (shown == 0) { g.setColour(kInkDim); g.drawText("no active slots", area, juce::Justification::centredLeft); }
+      break;
+    }
+    case Kind::chord: {
+      const auto seq = proc.chordSequence();
+      const int playing = proc.chordPlaybackStep();
+      const float colW = area.getWidth() / ambika::kChordSteps;
+      for (int i = 0; i < seq.length; ++i) {
+        const float h = area.getHeight() * seq.step[i].velocity / 127.0f;
+        g.setColour(i == playing ? kAccent : kInkDim.withAlpha(0.6f));
+        g.fillRect(juce::Rectangle<float>(area.getX() + i * colW + 1.0f, area.getBottom() - h, colW - 3.0f, h));
+      }
+      break;
+    }
+    case Kind::sequencer: {
+      auto v = [this](const char* id) { return juce::roundToInt(proc.state().getRawParameterValue(id)->load()); };
+      g.drawText("SEQ 1: " + juce::String(v("seq1_len")) + " steps    SEQ 2: " + juce::String(v("seq2_len")) +
+                     " steps    PATTERN: " + juce::String(v("patt_len")) + " steps",
+                 area, juce::Justification::centredLeft);
+      break;
+    }
+  }
+}
+
+// ------------------------------------------------------------- editor --
+namespace {
+int sectionsHeightFor(int width, const std::vector<ambika_plugin::UiSection>& sections, std::vector<juce::Rectangle<int>>& rects,
+                      std::vector<juce::Rectangle<int>>& knobRects) {
+  const int cellW = 92, cellH = 92, titleH = 22, pad = 10, gap = 12, margin = 16;
+  int x = margin, y = 0, rowH = 0;
+  rects.clear();
+  knobRects.clear();
+  for (const auto& s : sections) {
+    const int n = static_cast<int>(s.params.size());
+    const int cols = s.columns;
+    const int rows = (n + cols - 1) / cols;
+    const int w = cols * cellW + 2 * pad;
+    const int h = titleH + rows * cellH + pad;
+    if (x + w > width - margin) { x = margin; y += rowH + gap; rowH = 0; }
+    rects.push_back({x, y, w, h});
+    for (int i = 0; i < n; ++i)
+      knobRects.push_back({x + pad + (i % cols) * cellW, y + titleH + (i / cols) * cellH, cellW, cellH});
+    x += w + gap;
+    rowH = std::max(rowH, h);
+  }
+  return y + rowH + margin;
+}
+}  // namespace
+
 AmbikaEditor::AmbikaEditor(AmbikaProcessor& p)
-    : AudioProcessorEditor(&p), proc(p), seqEditor(p), chordGrid(p) {
+    : AudioProcessorEditor(&p),
+      proc(p),
+      matrixTile(p, PreviewTile::Kind::matrix, "MODULATION MATRIX  -  click to open"),
+      chordTile(p, PreviewTile::Kind::chord, "CHORD SEQUENCER  -  click to open"),
+      sequencerTile(p, PreviewTile::Kind::sequencer, "SEQUENCER  -  click to open") {
   setLookAndFeel(&lnf);
-  pages = uiPages();
-  currentSub.assign(pages.size(), 0);
 
-  addAndMakeVisible(lcd);
-  lcd.onCellClicked = [this](int cell) { setCursorCell(cell); };
-  addAndMakeVisible(encoder);
-  encoder.onTurn = [this](int steps) { encoderTurn(steps); };
-  encoder.onPush = [this] { encoderPush(); };
-  encoderLabel.setText("PUSH", juce::dontSendNotification);
-  encoderLabel.setJustificationType(juce::Justification::centred);
-  encoderLabel.setFont(juce::FontOptions(9.0f, juce::Font::bold));
-  encoderLabel.setColour(juce::Label::textColourId, kInkDim);
-  addAndMakeVisible(encoderLabel);
-  pageTitle.setFont(juce::FontOptions(12.0f, juce::Font::bold));
-  pageTitle.setColour(juce::Label::textColourId, kInkDim);
-  addAndMakeVisible(pageTitle);
-
-  for (size_t i = 0; i < kKnobsPerSubpage; ++i) {
-    auto& k = knobs[i];
-    k.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
-    k.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
-    k.setMouseDragSensitivity(220);
-    addAndMakeVisible(k);
-    auto& l = knobLabels[i];
-    l.setJustificationType(juce::Justification::centred);
-    l.setFont(juce::FontOptions(11.0f, juce::Font::bold));
-    addAndMakeVisible(l);
-    auto& vl = knobValues[i];
-    vl.setJustificationType(juce::Justification::centred);
-    vl.setFont(juce::FontOptions(11.0f));
-    vl.setColour(juce::Label::textColourId, kInkDim);
-    addAndMakeVisible(vl);
-  }
-  for (size_t i = 0; i < pages.size(); ++i) {
-    auto b = std::make_unique<juce::TextButton>(pages[i].button);
-    b->onClick = [this, i] { selectPage(static_cast<int>(i), true); };
-    addAndMakeVisible(*b);
-    pageButtons.push_back(std::move(b));
-  }
-  addChildComponent(seqEditor);
-  addChildComponent(chordGrid);
-  chordGrid.onSelect = [this](int s) { selectChordStep(s); };
-  chordInfo.setFont(juce::FontOptions(10.0f, juce::Font::bold));
-  chordInfo.setColour(juce::Label::textColourId, kInkDim);
-  addAndMakeVisible(chordInfo);
-  addChildComponent(resetChordButton);
-  resetChordButton.onClick = [this] { proc.resetChordSequence(); };
-
-  // Right panel.
+  // Top bar: presets and the readout of the last touched control.
   addAndMakeVisible(presetBox);
   refreshPresetBox();
   presetBox.onChange = [this] {
-    int id = presetBox.getSelectedId();
+    const int id = presetBox.getSelectedId();
     if (id > 0) proc.loadPreset(id - 1);
   };
   for (auto* b : {&prevButton, &nextButton, &loadButton, &saveButton, &randomButton}) addAndMakeVisible(*b);
   prevButton.onClick = [this] {
-    int n = proc.getNumPrograms();
+    const int n = proc.getNumPrograms();
     proc.loadPreset((proc.getCurrentProgram() + n - 1) % n);
     presetBox.setSelectedId(proc.getCurrentProgram() + 1, juce::dontSendNotification);
   };
   nextButton.onClick = [this] {
-    int n = proc.getNumPrograms();
+    const int n = proc.getNumPrograms();
     proc.loadPreset((proc.getCurrentProgram() + 1) % n);
     presetBox.setSelectedId(proc.getCurrentProgram() + 1, juce::dontSendNotification);
   };
@@ -456,35 +448,143 @@ AmbikaEditor::AmbikaEditor(AmbikaProcessor& p)
                            if (f.existsAsFile()) proc.loadPatchFile(f);
                          });
   };
+  readout.setFont(juce::FontOptions(14.0f, juce::Font::bold));
+  readout.setColour(juce::Label::backgroundColourId, kLcdBack);
+  readout.setColour(juce::Label::textColourId, kLcdInk);
+  readout.setJustificationType(juce::Justification::centredLeft);
+  readout.setBorderSize(juce::BorderSize<int>(0, 10, 0, 10));
+  readout.setText("AMBIKA  -  touch a knob", juce::dontSendNotification);
+  addAndMakeVisible(readout);
 
-  boardBox.addItemList({"SMR4  (LM13700 4-pole LP)", "4P  (SSM2164 4-pole multimode)", "SVF  (SSM2164 2-pole multimode)"}, 1);
-  addAndMakeVisible(boardBox);
-  boardAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(proc.state(), pid::board, boardBox);
+  // Transport: PLAY, HOST and the master tempo.
+  playButton.setClickingTogglesState(true);
+  hostButton.setClickingTogglesState(true);
+  addAndMakeVisible(playButton);
+  addAndMakeVisible(hostButton);
+  playAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(p.state(), pid::chordRun, playButton);
+  hostAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(p.state(), pid::clockSource, hostButton);
+  bpmKnob = std::make_unique<KnobCell>(p, pid::bpm, "MASTER BPM");
+  addAndMakeVisible(*bpmKnob);
+  bpmKnob->onTouch = [this](const char*, juce::String t) { readout.setText(t, juce::dontSendNotification); };
+  for (auto* t : {&matrixTile, &chordTile, &sequencerTile}) addAndMakeVisible(*t);
+  matrixTile.onOpen = [this] { openView(View::matrix); };
+  chordTile.onOpen = [this] { openView(View::chord); };
+  sequencerTile.onOpen = [this] { openView(View::sequencer); };
 
-  const char* setupIds[4] = {pid::output, pid::spread, pid::noise, pid::voices};
-  const char* setupNames[4] = {"OUTPUT", "STEREO", "HISS", "VOICES"};
-  for (size_t i = 0; i < 4; ++i) {
-    auto& k = setupKnobs[i];
-    k.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
-    k.setTextBoxStyle(juce::Slider::TextBoxBelow, true, 60, 14);
-    k.setColour(juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
-    addAndMakeVisible(k);
-    setupAttachments[i] = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(proc.state(), setupIds[i], k);
-    setupLabels[i].setText(setupNames[i], juce::dontSendNotification);
-    setupLabels[i].setJustificationType(juce::Justification::centred);
-    setupLabels[i].setFont(juce::FontOptions(10.0f, juce::Font::bold));
-    setupLabels[i].setColour(juce::Label::textColourId, kInkDim);
-    addAndMakeVisible(setupLabels[i]);
+  // Main panel: every parameter knob, grouped in sections.
+  addAndMakeVisible(mainView);
+  mainView.setViewedComponent(&mainPanel, false);
+  mainView.setScrollBarsShown(true, false);
+  for (const auto& section : ambika_plugin::mainSections()) {
+    for (const char* id : section.params) {
+      const ParamDef* d = findParam(id);
+      auto cell = std::make_unique<KnobCell>(p, id, d ? juce::String(d->longName) : juce::String(id));
+      cell->onTouch = [this](const char*, juce::String t) { readout.setText(t, juce::dontSendNotification); };
+      mainPanel.addAndMakeVisible(*cell);
+      sectionKnobs.push_back(std::move(cell));
+    }
   }
 
-  setSize(kWidth, kHeight);
-  selectPage(0, false);
+  // Overlay views: matrix, sequencer, chord sequencer.
+  addChildComponent(overlay);
+  overlay.addChildComponent(closeButton);
+  closeButton.onClick = [this] { openView(View::none); };
+  for (int slot = 1; slot <= 14; ++slot) {
+    const juce::String n = juce::String(slot);
+    auto label = std::make_unique<juce::Label>();
+    label->setText("SLOT " + n, juce::dontSendNotification);
+    label->setFont(juce::FontOptions(12.0f, juce::Font::bold));
+    label->setColour(juce::Label::textColourId, kInkDim);
+    overlay.addChildComponent(*label);
+    matrixLabels.push_back(std::move(label));
+    for (int which = 0; which < 2; ++which) {
+      const char* suffix = which == 0 ? "_src" : "_dst";
+      const ParamDef* d = findParam(("mod" + n + suffix).toRawUTF8());
+      auto box = std::make_unique<juce::ComboBox>();
+      if (d != nullptr)
+        for (int v = d->minValue; v <= d->maxValue; ++v) box->addItem(formatValue(*d, v), v - d->minValue + 1);
+      overlay.addChildComponent(*box);
+      matrixAttachments.push_back(std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(
+          p.state(), "mod" + n + suffix, *box));
+      (which == 0 ? matrixSource : matrixDest).push_back(std::move(box));
+    }
+    auto amount = std::make_unique<juce::Slider>(juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight);
+    amount->setTextBoxStyle(juce::Slider::TextBoxRight, false, 60, 24);
+    overlay.addChildComponent(*amount);
+    matrixSliderAttachments.push_back(std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
+        p.state(), "mod" + n + "_amt", *amount));
+    matrixAmount.push_back(std::move(amount));
+  }
+
+  overlay.addChildComponent(sequenceEditor);
+  for (const char* id : ambika_plugin::sequencerParams()) {
+    const ParamDef* d = findParam(id);
+    auto cell = std::make_unique<KnobCell>(p, id, d ? juce::String(d->longName) : juce::String(id));
+    cell->onTouch = [this](const char*, juce::String t) { readout.setText(t, juce::dontSendNotification); };
+    overlay.addChildComponent(*cell);
+    sequencerKnobs.push_back(std::move(cell));
+  }
+
+  overlay.addChildComponent(chordGrid);
+  chordGrid.onSelect = [this](int s) { selectChordStep(s); };
+  auto chordCell = [this](juce::String name, double lo, double hi, const char* id, std::function<int()> get,
+                          std::function<void(int)> set, std::function<juce::String(int)> text) {
+    auto cell = std::make_unique<KnobCell>(name, lo, hi, std::move(get), std::move(set), std::move(text));
+    cell->onTouch = [this](const char*, juce::String t) { readout.setText(t, juce::dontSendNotification); };
+    overlay.addChildComponent(*cell);
+    chordKnobs.push_back(std::move(cell));
+    (void)id;
+  };
+  const char* noteIds[6] = {"chord:n1", "chord:n2", "chord:n3", "chord:n4", "chord:n5", "chord:n6"};
+  chordCell("step", 0, ambika::kChordSteps - 1, "chord:step", [this] { return selectedStep; },
+            [this](int v) { selectChordStep(v); }, [](int v) { return juce::String(v + 1); });
+  for (int i = 0; i < 6; ++i) {
+    const char* id = noteIds[i];
+    chordCell("note " + juce::String(i + 1), 0, 127, id, [this, id] { return getChordValue(id); },
+              [this, id](int v) { setChordValue(id, v); }, [this, id](int v) { return chordValueText(id, v); });
+  }
+  chordCell("velocity", 1, 127, "chord:vel", [this] { return getChordValue("chord:vel"); },
+            [this](int v) { setChordValue("chord:vel", v); }, [](int v) { return juce::String(v); });
+  chordCell("length", 1, ambika::kChordMaxLength, "chord:len", [this] { return getChordValue("chord:len"); },
+            [this](int v) { setChordValue("chord:len", v); }, [](int v) { return juce::String(v) + (v == 1 ? " tick" : " ticks"); });
+  chordCell("sequence length", 1, ambika::kChordSteps, "chord:slen", [this] { return getChordValue("chord:slen"); },
+            [this](int v) { setChordValue("chord:slen", v); }, [](int v) { return juce::String(v) + " steps"; });
+  {
+    const ParamDef* d = findParam(pid::chordOctave);
+    auto cell = std::make_unique<KnobCell>(p, pid::chordOctave, d ? juce::String(d->longName) : juce::String("Octave"));
+    cell->onTouch = [this](const char*, juce::String t) { readout.setText(t, juce::dontSendNotification); };
+    overlay.addChildComponent(*cell);
+    chordKnobs.push_back(std::move(cell));
+  }
+  for (int i = 0; i < ambika::kChordPresetCount; ++i)
+    chordPresetBox.addItem(juce::String(i + 1).paddedLeft('0', 3) + "   " + ambika_plugin::chordPresetName(i), i + 1);
+  overlay.addChildComponent(chordPresetBox);
+  chordPresetAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(p.state(), pid::chordPreset, chordPresetBox);
+  auto stepPreset = [this, &p](int delta) {
+    int v = juce::jlimit(0, ambika::kChordPresetCount - 1, proc.chordIndex() + delta);
+    if (auto* param = p.state().getParameter(pid::chordPreset))
+      param->setValueNotifyingHost(param->convertTo0to1(static_cast<float>(v)));
+  };
+  chordPrev.onClick = [stepPreset] { stepPreset(-1); };
+  chordNext.onClick = [stepPreset] { stepPreset(1); };
+  chordReset.onClick = [this] { proc.resetChordSequence(); };
+  overlay.addChildComponent(chordPrev);
+  overlay.addChildComponent(chordNext);
+  overlay.addChildComponent(chordReset);
+  chordInfo.setFont(juce::FontOptions(10.0f, juce::Font::bold));
+  chordInfo.setColour(juce::Label::textColourId, kInkDim);
+  overlay.addChildComponent(chordInfo);
+
+  // Size the window to fit the sections.
+  const int mainH = sectionsHeightFor(kWidth, ambika_plugin::mainSections(), sectionBounds, sectionKnobRects);
+  mainContentH = mainH;
+  setSize(kWidth, kMainTop + std::min(mainH, kMaxBodyH) + kBottomBar);
+  layoutMain();
   startTimerHz(30);
 }
 
 AmbikaEditor::~AmbikaEditor() {
   stopTimer();
-  for (auto& a : knobAttachments) a.reset();
   setLookAndFeel(nullptr);
 }
 
@@ -508,25 +608,86 @@ void AmbikaEditor::refreshPresetBox() {
   presetBox.setSelectedId(proc.getCurrentProgram() + 1, juce::dontSendNotification);
 }
 
-bool AmbikaEditor::onChordPage() const { return pages[static_cast<size_t>(currentPage)].button == "CHORD"; }
+void AmbikaEditor::layoutMain() {
+  const int w = getWidth();
+  presetBox.setBounds(20, 12, 300, 30);
+  prevButton.setBounds(326, 12, 30, 30);
+  nextButton.setBounds(360, 12, 30, 30);
+  loadButton.setBounds(400, 12, 70, 30);
+  saveButton.setBounds(476, 12, 70, 30);
+  randomButton.setBounds(552, 12, 90, 30);
+  readout.setBounds(w - 430, 12, 410, 30);
 
-const UiSubpage& AmbikaEditor::currentSubpage() const {
-  return pages[static_cast<size_t>(currentPage)].subpages[static_cast<size_t>(currentPageSub())];
+  playButton.setBounds(20, 60, 120, 64);
+  hostButton.setBounds(152, 60, 120, 64);
+  bpmKnob->setBounds(290, 56, 110, 84);
+  matrixTile.setBounds(420, 60, 280, 64);
+  chordTile.setBounds(712, 60, 280, 64);
+  sequencerTile.setBounds(1004, 60, 256, 64);
+
+  const int bodyH = getHeight() - kMainTop - kBottomBar;
+  mainView.setBounds(0, kMainTop, w, bodyH);
+  mainPanel.setBounds(0, 0, w, std::max(mainContentH, bodyH));
+  overlay.setBounds(0, kMainTop, w, bodyH);
+  // Knobs in mainPanel coordinates.
+  for (size_t i = 0; i < sectionKnobs.size() && i < sectionKnobRects.size(); ++i) sectionKnobs[i]->setBounds(sectionKnobRects[i]);
+
+  // Overlay layout (origin: overlay top-left).
+  closeButton.setBounds(w - 130, 10, 110, 30);
+  for (int slot = 0; slot < 14; ++slot) {
+    const int y = 56 + slot * 40;
+    matrixLabels[static_cast<size_t>(slot)]->setBounds(20, y, 90, 30);
+    matrixSource[static_cast<size_t>(slot)]->setBounds(110, y + 3, 300, 26);
+    matrixDest[static_cast<size_t>(slot)]->setBounds(430, y + 3, 360, 26);
+    matrixAmount[static_cast<size_t>(slot)]->setBounds(810, y + 3, 440, 26);
+  }
+  sequenceEditor.setBounds(20, 56, w - 40, 300);
+  for (size_t i = 0; i < sequencerKnobs.size(); ++i)
+    sequencerKnobs[i]->setBounds(20 + static_cast<int>(i) * 110, 380, 104, 92);
+  chordGrid.setBounds(20, 56, w - 40, 300);
+  for (size_t i = 0; i < chordKnobs.size(); ++i) {
+    const int col = static_cast<int>(i % 6), row = static_cast<int>(i / 6);
+    chordKnobs[i]->setBounds(20 + col * 110, 380 + row * 96, 104, 92);
+  }
+  chordPresetBox.setBounds(20, 580, 360, 30);
+  chordPrev.setBounds(390, 580, 30, 30);
+  chordNext.setBounds(424, 580, 30, 30);
+  chordReset.setBounds(470, 580, 150, 30);
+  chordInfo.setBounds(640, 580, 400, 30);
 }
 
-void AmbikaEditor::setCursorCell(int cell) {
-  cursorCell = juce::jlimit(0, kKnobsPerSubpage - 1, cell);
-  lcd.setCursor(pages[static_cast<size_t>(currentPage)].button == "SEQ" ? -1 : cursorCell);
+void AmbikaEditor::resized() { layoutMain(); }
+
+void AmbikaEditor::openView(View v) {
+  currentView = (currentView == v) ? View::none : v;
+  const bool open = currentView != View::none;
+  overlay.setVisible(open);
+  mainView.setVisible(!open);
+  const bool matrix = currentView == View::matrix, seq = currentView == View::sequencer, chord = currentView == View::chord;
+  for (auto& c : matrixSource) c->setVisible(matrix);
+  for (auto& c : matrixDest) c->setVisible(matrix);
+  for (auto& s : matrixAmount) s->setVisible(matrix);
+  for (auto& l : matrixLabels) l->setVisible(matrix);
+  sequenceEditor.setVisible(seq);
+  for (auto& k : sequencerKnobs) k->setVisible(seq);
+  chordGrid.setVisible(chord);
+  for (auto& k : chordKnobs) k->setVisible(chord);
+  chordPresetBox.setVisible(chord);
+  chordPrev.setVisible(chord);
+  chordNext.setVisible(chord);
+  chordReset.setVisible(chord);
+  chordInfo.setVisible(chord);
+  repaint();
 }
 
-// Chord sequencer values as the knobs see them. The step is selected from the
-// grid or by the "step" knob; everything else edits the selected step.
-namespace {
-juce::String chordKey(const char* id) { return juce::String(id).substring(6); }  // after "chord:"
+void AmbikaEditor::selectChordStep(int step) {
+  selectedStep = juce::jlimit(0, ambika::kChordSteps - 1, step);
+  chordGrid.selected = selectedStep;
+  chordGrid.repaint();
 }
 
 int AmbikaEditor::getChordValue(const char* id) const {
-  const juce::String key = chordKey(id);
+  const juce::String key = juce::String(id).substring(6);  // after "chord:"
   if (key == "step") return selectedStep;
   const auto seq = proc.chordSequence();
   if (key == "slen") return seq.length;
@@ -538,7 +699,7 @@ int AmbikaEditor::getChordValue(const char* id) const {
 }
 
 void AmbikaEditor::setChordValue(const char* id, int value) {
-  const juce::String key = chordKey(id);
+  const juce::String key = juce::String(id).substring(6);
   if (key == "step") { selectChordStep(juce::jlimit(0, ambika::kChordSteps - 1, value)); return; }
   const int step = selectedStep;
   proc.editChordSequence([key, value, step](ambika::ChordSequence& seq) {
@@ -550,23 +711,10 @@ void AmbikaEditor::setChordValue(const char* id, int value) {
   });
 }
 
-void AmbikaEditor::selectChordStep(int step) {
-  selectedStep = juce::jlimit(0, ambika::kChordSteps - 1, step);
-  chordGrid.selected = selectedStep;
-  chordGrid.repaint();
-}
-
-juce::String AmbikaEditor::chordShortName(const char* id) const {
-  const juce::String key = chordKey(id);
-  if (key == "step") return "STEP";
-  if (key == "slen") return "SEQ LEN";
-  if (key == "vel") return "VELO";
-  if (key == "len") return "LENGTH";
-  return "NOTE " + key.substring(1);
-}
+juce::String AmbikaEditor::chordShortName(const char* id) const { return juce::String(id).substring(6); }
 
 juce::String AmbikaEditor::chordValueText(const char* id, int value) const {
-  const juce::String key = chordKey(id);
+  const juce::String key = juce::String(id).substring(6);
   if (key == "step") return juce::String(value + 1);
   if (key == "slen") return juce::String(value) + " steps";
   if (key == "vel") return juce::String(value);
@@ -574,317 +722,87 @@ juce::String AmbikaEditor::chordValueText(const char* id, int value) const {
   return value == 0 ? juce::String("off") : juce::MidiMessage::getMidiNoteName(value, true, true, 4);
 }
 
-void AmbikaEditor::encoderPush() {
-  const auto& sp = currentSubpage();
-  for (int n = 1; n <= kKnobsPerSubpage; ++n) {
-    int c = (cursorCell + n) % kKnobsPerSubpage;
-    if (sp.params[static_cast<size_t>(c)] != nullptr) { setCursorCell(c); return; }
-  }
-}
-
-void AmbikaEditor::encoderTurn(int steps) {
-  // On the sequencer page (no parameter cells) the encoder browses programs.
-  if (pages[static_cast<size_t>(currentPage)].button == "SEQ") {
-    int n = proc.getNumPrograms();
-    proc.loadPreset(((proc.getCurrentProgram() + steps) % n + n) % n);
-    return;
-  }
-  const char* id = currentSubpage().params[static_cast<size_t>(cursorCell)];
-  if (id == nullptr) return;
-  if (isChordId(id)) {
-    int v = getChordValue(id);
-    int nv = v + steps;
-    if (chordKey(id) == "step") nv = juce::jlimit(0, ambika::kChordSteps - 1, nv);
-    if (nv != v) setChordValue(id, nv);
-    return;
-  }
-  auto* param = proc.state().getParameter(id);
-  const ParamDef* def = findParam(id);
-  if (param == nullptr || def == nullptr) return;
-  int v = juce::roundToInt(param->convertFrom0to1(param->getValue()));
-  int nv = juce::jlimit(def->minValue, def->maxValue, v + steps);
-  if (nv == v) return;
-  param->beginChangeGesture();
-  param->setValueNotifyingHost(param->convertTo0to1(static_cast<float>(nv)));
-  param->endChangeGesture();
-  touchedParam = def;
-  touchedTicks = 45;
-}
-
-void AmbikaEditor::selectPage(int page, bool cycle) {
-  if (cycle && page == currentPage && pages[static_cast<size_t>(page)].subpages.size() > 1) {
-    auto& sub = currentSub[static_cast<size_t>(page)];
-    sub = (sub + 1) % static_cast<int>(pages[static_cast<size_t>(page)].subpages.size());
-  }
-  currentPage = page;
-  const bool seq = pages[static_cast<size_t>(page)].button == "SEQ";
-  const bool chord = onChordPage();
-  seqEditor.setVisible(seq);
-  chordGrid.setVisible(chord);
-  resetChordButton.setVisible(chord);
-  for (auto& k : knobs) k.setVisible(!seq);
-  for (auto& l : knobLabels) l.setVisible(!seq);
-  for (auto& l : knobValues) l.setVisible(!seq);
-  attachKnobs();
-  if (currentSubpage().params[static_cast<size_t>(cursorCell)] == nullptr) cursorCell = 0;
-  setCursorCell(cursorCell);
-  resized();
-  updateLcd();
-  repaint();
-}
-
-void AmbikaEditor::attachKnobs() {
-  const auto& sp = currentSubpage();
-  pageTitle.setText(juce::String(sp.title).toUpperCase(), juce::dontSendNotification);
-  touchedParam = nullptr;
-  for (size_t i = 0; i < kKnobsPerSubpage; ++i) {
-    knobAttachments[i].reset();
-    const char* id = sp.params[i];
-    auto& k = knobs[i];
-    k.onDragStart = nullptr;
-    k.onValueChange = nullptr;
-    if (id == nullptr) {
-      k.setEnabled(false);
-      k.setAlpha(0.25f);
-      knobLabels[i].setText({}, juce::dontSendNotification);
-      continue;
-    }
-    k.setEnabled(true);
-    k.setAlpha(1.0f);
-    if (isChordId(id)) {
-      // Chord values are not APVTS parameters: the knob writes them directly.
-      const juce::String key = chordKey(id);
-      double lo = 0, hi = 127;
-      if (key == "step") hi = ambika::kChordSteps - 1;
-      else if (key == "slen") { lo = 1; hi = ambika::kChordSteps; }
-      else if (key == "vel") { lo = 1; hi = 127; }
-      else if (key == "len") { lo = 1; hi = ambika::kChordMaxLength; }
-      k.setRange(lo, hi, 1.0);
-      k.setValue(getChordValue(id), juce::dontSendNotification);
-      k.onDragStart = [this, i] { setCursorCell(static_cast<int>(i)); };
-      k.onValueChange = [this, id, &k] { setChordValue(id, juce::roundToInt(k.getValue())); };
-      knobLabels[i].setText(chordShortName(id), juce::dontSendNotification);
-    } else {
-      knobAttachments[i] = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(proc.state(), id, k);
-      const ParamDef* def = findParam(id);
-      k.onDragStart = [this, def, i] { touchedParam = def; touchedTicks = 45; setCursorCell(static_cast<int>(i)); };
-      k.onValueChange = [this, def] { touchedParam = def; touchedTicks = 45; };
-      knobLabels[i].setText(def ? juce::String(def->shortName).toUpperCase() : juce::String(), juce::dontSendNotification);
-    }
-  }
-}
-
-void AmbikaEditor::updateLcd() {
-  const auto& sp = currentSubpage();
-  juce::String lines[2];
-  if (pages[static_cast<size_t>(currentPage)].button == "SEQ") {
-    auto v = [this](const char* id) { return juce::roundToInt(proc.state().getRawParameterValue(id)->load()); };
-    const ParamDef* mode = findParam("arp_mode");
-    lines[0] = (juce::String("a/sq ") + formatValue(*mode, v("arp_mode"))).paddedRight(' ', 20) +
-               (juce::String("grid ") + formatValue(*findParam("arp_grid"), v("arp_grid"))).paddedRight(' ', 20);
-    lines[1] = ("len1" + juce::String(v("seq1_len")).paddedLeft(' ', 4)).paddedRight(' ', 10) +
-               ("len2" + juce::String(v("seq2_len")).paddedLeft(' ', 4)).paddedRight(' ', 10) +
-               ("lenp" + juce::String(v("patt_len")).paddedLeft(' ', 4)).paddedRight(' ', 10) +
-               (proc.lastMidiNote.load() >= 0 ? "key " + juce::MidiMessage::getMidiNoteName(proc.lastMidiNote.load(), true, true, 4) : juce::String());
-  } else if (onChordPage()) {
-    const auto seq = proc.chordSequence();
-    const ambika::ChordStep& st = seq.step[selectedStep];
-    juce::String notes;
-    for (uint8_t n : st.note)
-      if (n) notes += juce::MidiMessage::getMidiNoteName(n, true, true, 4) + " ";
-    if (notes.isEmpty()) notes = "rest";
-    lines[0] = ("STEP " + juce::String(selectedStep + 1).paddedLeft('0', 2) + "/" + juce::String(seq.length) +
-                "   NOTES " + notes.trimEnd()).paddedRight(' ', 40);
-    const int oct = juce::roundToInt(proc.state().getRawParameterValue(pid::chordOctave)->load());
-    const bool run = juce::roundToInt(proc.state().getRawParameterValue(pid::chordRun)->load()) == 1;
-    lines[1] = ("VEL " + juce::String(st.velocity) + "   LEN " + juce::String(st.length) + "   OCT " +
-                (oct > 0 ? "+" : "") + juce::String(oct) + "   " + (run ? "RUN" : "STOP") +
-                (run && proc.chordPlaybackStep() >= 0 ? "  play " + juce::String(proc.chordPlaybackStep() + 1) : juce::String()))
-                   .paddedRight(' ', 40);
-  } else {
-    for (size_t i = 0; i < kKnobsPerSubpage; ++i) {
-      const char* id = sp.params[i];
-      juce::String cell;
-      if (id != nullptr) {
-        if (isChordId(id)) {
-          cell = chordShortName(id).substring(0, 4).paddedRight(' ', 5) + chordValueText(id, getChordValue(id)).substring(0, 5);
-        } else if (const ParamDef* d = findParam(id)) {
-          int v = juce::roundToInt(proc.state().getRawParameterValue(id)->load());
-          juce::String name = juce::String(d->shortName).substring(0, 4).paddedRight(' ', 4);
-          juce::String val = formatValue(*d, v).substring(0, 5);
-          cell = name + val.paddedLeft(' ', 5);
-        }
-      }
-      lines[0] += cell.paddedRight(' ', 10);
-    }
-    lines[1] = ("submenu " + juce::String(currentPageSub() + 1) + " of " + juce::String(static_cast<int>(pages[static_cast<size_t>(currentPage)].subpages.size())))
-                   .paddedRight(' ', 40);
-  }
-  lcd.setLines(lines[0].paddedRight(' ', 40).substring(0, 40), lines[1].paddedRight(' ', 40).substring(0, 40));
-}
+void AmbikaEditor::setReadout(const char*, juce::String text) { readout.setText(text, juce::dontSendNotification); }
 
 void AmbikaEditor::timerCallback() {
-  updateLcd();
-  // Title line: full name and value of the parameter being edited.
-  const auto& sp = currentSubpage();
-  const juce::String title = juce::String(sp.title).toUpperCase();
-  if (touchedParam != nullptr && touchedTicks > 0) {
-    --touchedTicks;
-    int v = juce::roundToInt(proc.state().getRawParameterValue(touchedParam->id)->load());
-    pageTitle.setText(title + "   >   " + juce::String(touchedParam->longName).toUpperCase() +
-                      ":  " + formatValue(*touchedParam, v), juce::dontSendNotification);
-  } else {
-    pageTitle.setText(title, juce::dontSendNotification);
+  if (currentView == View::none) {
+    for (auto& k : sectionKnobs) k->refresh();
+  } else if (currentView == View::sequencer) {
+    for (auto& k : sequencerKnobs) k->refresh();
+    sequenceEditor.repaint();
+  } else if (currentView == View::chord) {
+    for (auto& k : chordKnobs) k->refresh();
+    chordGrid.repaint();
+    chordInfo.setText(proc.chordSequenceEdited() ? "PRESET: EDITED" : "PRESET: BUILT-IN", juce::dontSendNotification);
   }
-  for (size_t i = 0; i < kKnobsPerSubpage; ++i) {
-    const char* id = sp.params[i];
-    juce::String text;
-    if (id != nullptr && isChordId(id)) {
-      const int v = getChordValue(id);
-      // Keep the knob in step with the grid, but never fight the user's drag.
-      if (!knobs[i].isMouseButtonDown()) knobs[i].setValue(v, juce::dontSendNotification);
-      text = chordValueText(id, v);
-    } else if (id != nullptr) {
-      if (const ParamDef* d = findParam(id))
-        text = formatValue(*d, juce::roundToInt(proc.state().getRawParameterValue(id)->load()));
-    }
-    knobValues[i].setText(text, juce::dontSendNotification);
-  }
+  bpmKnob->refresh();
+  matrixTile.repaint();
+  chordTile.repaint();
+  sequencerTile.repaint();
   bool dirty = false;
   for (size_t i = 0; i < 6; ++i) {
-    float target = proc.voiceLevel[i].load() / 255.0f;
+    const float target = proc.voiceLevel[i].load() / 255.0f;
     if (std::abs(target - ledLevels[i]) > 0.01f) { ledLevels[i] = target; dirty = true; }
   }
   for (size_t i = 0; i < 3; ++i) {
-    float target = proc.lfoValue[i].load() / 255.0f;
+    const float target = proc.lfoValue[i].load() / 255.0f;
     if (std::abs(target - lfoLeds[i]) > 0.01f) { lfoLeds[i] = target; dirty = true; }
   }
+  if (dirty) repaint(0, getHeight() - kBottomBar, getWidth(), kBottomBar);
   if (presetBox.getSelectedId() != proc.getCurrentProgram() + 1)
     presetBox.setSelectedId(proc.getCurrentProgram() + 1, juce::dontSendNotification);
-  chordInfo.setText(proc.chordSequenceEdited() ? "CHORD PRESET: EDITED" : "CHORD PRESET: BUILT-IN", juce::dontSendNotification);
-  if (dirty) repaint(getLocalBounds().withTrimmedLeft(660));
-  if (seqEditor.isVisible()) seqEditor.repaint();
-  if (chordGrid.isVisible()) chordGrid.repaint();
 }
 
 void AmbikaEditor::paint(juce::Graphics& g) {
   auto r = getLocalBounds().toFloat();
   g.setGradientFill(juce::ColourGradient(kPanelLight, 0, 0, kPanel, 0, r.getHeight(), false));
   g.fillAll();
-  // Brushed strip on top.
+  // Top bar and transport band.
   g.setColour(juce::Colour(0xff121314));
-  g.fillRect(0.0f, 0.0f, r.getWidth(), 44.0f);
-  g.setColour(kInk);
-  g.setFont(juce::FontOptions(26.0f, juce::Font::bold));
-  g.drawText("AMBIKA", 24, 6, 200, 32, juce::Justification::centredLeft);
-  g.setColour(kInkDim);
-  g.setFont(juce::FontOptions(11.0f));
-  g.drawText("6-voice hybrid polysynth  -  voicecard firmware port  (unofficial)", 150, 14, 460, 18,
-             juce::Justification::centredLeft);
-
-  // Screws.
-  for (auto p : {juce::Point<float>(10, 54), juce::Point<float>(r.getWidth() - 10, 54),
-                 juce::Point<float>(10, r.getHeight() - 10), juce::Point<float>(r.getWidth() - 10, r.getHeight() - 10)}) {
-    g.setColour(juce::Colour(0xff55585c));
-    g.fillEllipse(juce::Rectangle<float>(7, 7).withCentre(p));
-    g.setColour(juce::Colour(0xff222324));
-    g.drawLine(p.x - 2.5f, p.y, p.x + 2.5f, p.y, 1.0f);
-  }
-
-  // Page button LEDs.
-  for (size_t i = 0; i < pageButtons.size(); ++i) {
-    auto b = pageButtons[i]->getBounds().toFloat();
-    auto led = juce::Rectangle<float>(8, 8).withCentre({b.getCentreX(), b.getY() - 8});
-    bool on = static_cast<int>(i) == currentPage;
-    g.setColour(on ? kAccent : juce::Colour(0xff3b1a17));
-    g.fillEllipse(led);
-    if (on) {
-      g.setColour(kAccent.withAlpha(0.3f));
-      g.fillEllipse(led.expanded(3));
-      // Submenu dots.
-      int n = static_cast<int>(pages[i].subpages.size());
-      if (n > 1) {
-        const float dot = 4.0f, gap = 3.0f;
-        const float x0 = b.getCentreX() - n * (dot + gap) / 2.0f;
-        for (int s = 0; s < n; ++s) {
-          g.setColour(s == currentSub[i] ? kInk : kInkDim.withAlpha(0.4f));
-          g.fillEllipse(x0 + s * (dot + gap), b.getBottom() + 4, dot, dot);
-        }
-      }
-    }
-  }
-
-  // Right panel: voicecards.
-  auto panel = juce::Rectangle<float>(660, 56, 300, 400);
+  g.fillRect(0.0f, 0.0f, r.getWidth(), 52.0f);
   g.setColour(juce::Colour(0xff17181a));
-  g.fillRoundedRectangle(panel, 6.0f);
-  g.setColour(kInkDim);
-  g.setFont(juce::FontOptions(10.0f, juce::Font::bold));
-  g.drawText("VOICECARDS", juce::Rectangle<float>(676, 150, 120, 14), juce::Justification::centredLeft);
-  int numVoices = juce::roundToInt(proc.state().getRawParameterValue(pid::voices)->load());
-  for (int i = 0; i < 6; ++i) {
-    float x = 680.0f + i * 44.0f;
-    auto slot = juce::Rectangle<float>(x - 4, 168, 36, 52);
-    g.setColour(i < numVoices ? juce::Colour(0xff0f3d1f) : juce::Colour(0xff1f2022));
-    g.fillRoundedRectangle(slot, 3.0f);
-    auto led = juce::Rectangle<float>(12, 12).withCentre({slot.getCentreX(), slot.getY() + 16});
-    float l = i < numVoices ? ledLevels[static_cast<size_t>(i)] : 0.0f;
-    g.setColour(juce::Colour(0xff3b1a17).interpolatedWith(kAccent, l));
-    g.fillEllipse(led);
-    if (l > 0.05f) {
-      g.setColour(kAccent.withAlpha(0.35f * l));
-      g.fillEllipse(led.expanded(4));
+  g.fillRect(0.0f, static_cast<float>(kMainTop - 8), r.getWidth(), 86.0f);
+
+  if (currentView == View::none) {
+    // Section boxes with titles.
+    const auto& sections = ambika_plugin::mainSections();
+    for (size_t i = 0; i < sections.size() && i < sectionBounds.size(); ++i) {
+      auto b = sectionBounds[i].translated(0, kMainTop).toFloat();
+      g.setColour(juce::Colour(0xff17181a));
+      g.fillRoundedRectangle(b, 6.0f);
+      g.setColour(juce::Colour(0xff2f3236));
+      g.drawRoundedRectangle(b.reduced(0.5f), 6.0f, 1.0f);
+      g.setColour(kInkDim);
+      g.setFont(juce::FontOptions(10.0f, juce::Font::bold));
+      g.drawText(sections[i].title, b.reduced(10.0f, 0.0f).withHeight(20.0f).translated(0, 2.0f), juce::Justification::centredLeft);
     }
-    g.setColour(kInkDim);
-    g.drawText(juce::String(i + 1), slot.withTrimmedTop(30), juce::Justification::centred);
+  } else {
+    g.setColour(juce::Colour(0xff17181a));
+    g.fillRect(0.0f, static_cast<float>(kMainTop), r.getWidth(), r.getHeight() - kMainTop - kBottomBar + 4);
+    const juce::String title = currentView == View::matrix ? "MODULATION MATRIX"
+                               : currentView == View::sequencer ? "SEQUENCER"
+                                                                : "CHORD SEQUENCER";
+    g.setColour(kInk);
+    g.setFont(juce::FontOptions(16.0f, juce::Font::bold));
+    g.drawText(title, juce::Rectangle<float>(20, static_cast<float>(kMainTop + 10), 500, 26), juce::Justification::centredLeft);
   }
-  g.drawText("LFO", juce::Rectangle<float>(676, 230, 40, 14), juce::Justification::centredLeft);
+
+  // Title and screws.
+  // LEDs (voicecards and LFOs) at the bottom.
+  const int numVoices = juce::roundToInt(proc.state().getRawParameterValue(pid::voices)->load());
+  for (int i = 0; i < 6; ++i) {
+    auto led = juce::Rectangle<float>(12, 12).withCentre({20.0f + 22.0f * i + 6.0f, static_cast<float>(getHeight() - 14)});
+    g.setColour(i < numVoices ? juce::Colour(0xff3b1a17).interpolatedWith(kAccent, ledLevels[static_cast<size_t>(i)])
+                              : juce::Colour(0xff222426));
+    g.fillEllipse(led);
+  }
+  g.setColour(kInkDim);
+  g.setFont(juce::FontOptions(9.0f, juce::Font::bold));
+  g.drawText("VOICECARDS", juce::Rectangle<float>(160, static_cast<float>(getHeight() - 24), 110, 20), juce::Justification::centredLeft);
   for (int i = 0; i < 3; ++i) {
-    auto led = juce::Rectangle<float>(9, 9).withCentre({720.0f + i * 22.0f, 237.0f});
+    auto led = juce::Rectangle<float>(10, 10).withCentre({300.0f + 22.0f * i, static_cast<float>(getHeight() - 14)});
     g.setColour(juce::Colour(0xff17301b).interpolatedWith(juce::Colour(0xff58e07a), lfoLeds[static_cast<size_t>(i)]));
     g.fillEllipse(led);
   }
-}
-
-void AmbikaEditor::resized() {
-  lcd.setBounds(24, 74, 540, 96);
-  encoder.setBounds(574, 74, 72, 72);
-  encoderLabel.setBounds(574, 148, 72, 14);
-  pageTitle.setBounds(28, 52, 600, 18);
-  const int cellW = 620 / kKnobsPerSubpage;
-  if (onChordPage()) {
-    // The grid takes the top of the content area; step knobs sit below it.
-    chordGrid.setBounds(24, 176, 620, 170);
-    for (int i = 0; i < kKnobsPerSubpage; ++i) {
-      const int x = 24 + i * cellW;
-      knobs[static_cast<size_t>(i)].setBounds(x + (cellW - 80) / 2, 368, 80, 80);
-      knobLabels[static_cast<size_t>(i)].setBounds(x, 352, cellW, 16);
-      knobValues[static_cast<size_t>(i)].setBounds(x, 452, cellW, 16);
-    }
-  } else {
-    seqEditor.setBounds(24, 178, 620, 186);
-    for (int i = 0; i < kKnobsPerSubpage; ++i) {
-      const int x = 24 + i * cellW;
-      knobs[static_cast<size_t>(i)].setBounds(x + (cellW - 120) / 2, 204, 120, 120);
-      knobLabels[static_cast<size_t>(i)].setBounds(x, 182, cellW, 16);
-      knobValues[static_cast<size_t>(i)].setBounds(x, 330, cellW, 16);
-    }
-  }
-  const int btnW = 620 / static_cast<int>(pageButtons.size());
-  for (size_t i = 0; i < pageButtons.size(); ++i)
-    pageButtons[i]->setBounds(24 + static_cast<int>(i) * btnW + 3, 470, btnW - 6, 32);
-
-  presetBox.setBounds(676, 70, 268, 26);
-  prevButton.setBounds(676, 104, 30, 26);
-  nextButton.setBounds(710, 104, 30, 26);
-  loadButton.setBounds(748, 104, 60, 26);
-  saveButton.setBounds(812, 104, 60, 26);
-  randomButton.setBounds(876, 104, 68, 26);
-  boardBox.setBounds(676, 258, 268, 26);
-  for (int i = 0; i < 4; ++i) {
-    setupLabels[static_cast<size_t>(i)].setBounds(676 + i * 68, 296, 64, 14);
-    setupKnobs[static_cast<size_t>(i)].setBounds(676 + i * 68, 310, 64, 78);
-  }
-  chordInfo.setBounds(676, 398, 268, 14);
-  resetChordButton.setBounds(676, 416, 268, 26);
+  g.drawText("LFO 1-3", juce::Rectangle<float>(360, static_cast<float>(getHeight() - 24), 80, 20), juce::Justification::centredLeft);
 }

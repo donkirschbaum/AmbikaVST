@@ -5,6 +5,8 @@
 #include <utility>
 #include <vector>
 
+#include <juce_core/juce_core.h>
+
 namespace ambika_plugin {
 
 struct Preset {
@@ -28,14 +30,27 @@ inline const BankProgram* bankPrograms(int* count) {
   return programs;
 }
 
-// Built-in chord sequencer preset for each program index (see
-// tools/gen_chord_bank.py). Returns nullptr past the end of the table.
-inline const char* chordPresetHex(int index) {
-  static const char* const hexes[] = {
+// Built-in chord sequencer preset library (see tools/gen_chord_bank.py).
+struct ChordPresetEntry {
+  const char* hex;
+  const char* name;
+};
+inline const ChordPresetEntry* chordPresetTable(int& count) {
+  static const ChordPresetEntry entries[] = {
 #include "ChordBank.inc"
   };
-  constexpr int count = static_cast<int>(sizeof(hexes) / sizeof(hexes[0]));
-  return index >= 0 && index < count ? hexes[index] : nullptr;
+  count = static_cast<int>(sizeof(entries) / sizeof(entries[0]));
+  return entries;
+}
+inline const char* chordPresetHex(int index) {
+  int count = 0;
+  const ChordPresetEntry* t = chordPresetTable(count);
+  return index >= 0 && index < count ? t[index].hex : nullptr;
+}
+inline juce::String chordPresetName(int index) {
+  int count = 0;
+  const ChordPresetEntry* t = chordPresetTable(count);
+  return index >= 0 && index < count ? juce::String(t[index].name) : juce::String();
 }
 
 inline const std::vector<Preset>& factoryPresets() {

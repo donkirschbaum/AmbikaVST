@@ -9,6 +9,8 @@
 namespace ambika {
 
 static const uint8_t kChordSteps = 16;
+// Size of the built-in chord sequencer preset library.
+static const int kChordPresetCount = 200;
 // A chord can use as many notes as the Ambika has voices.
 static const uint8_t kChordNotes = 6;
 // Longest step in sequencer ticks (one tick = the arpeggiator divider).

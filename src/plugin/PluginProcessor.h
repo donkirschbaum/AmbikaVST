@@ -55,8 +55,9 @@ class AmbikaProcessor : public juce::AudioProcessor, private juce::AsyncUpdater 
   void resetChordSequence();  // back to the built-in preset of this program
   bool chordSequenceEdited() const;
   int chordPlaybackStep() const { return chordStepMonitor.load(); }
-  int chordIndex() const { return chordIndexValue.load(); }
-  int numChordPresets() const { return static_cast<int>(chordPresets.size()); }
+  int chordIndex() const;  // selected sequencer preset (seq_preset parameter)
+  juce::String chordPresetName() const;
+  int numChordPresets() const { return ambika::kChordPresetCount; }
   uint8_t getSequenceByte(int i) const { return sequence[static_cast<size_t>(i)].load(); }
   void setSequenceByte(int i, uint8_t v) { sequence[static_cast<size_t>(i)].store(v); }
   bool savePatchFile(const juce::File& f);
@@ -90,10 +91,10 @@ class AmbikaProcessor : public juce::AudioProcessor, private juce::AsyncUpdater 
   std::vector<bool> chordEdited;
   mutable juce::SpinLock chordLock;
   std::atomic<int> chordVersion{0};
-  std::atomic<int> chordIndexValue{0};
   int lastChordVersion = -1;
   int lastChordOctave = 0;
   bool lastChordOn = false;
+  int lastChordIndex = -1;
 
   ambika::Engine engine;
   ambika::GrooveClock grooveClock;

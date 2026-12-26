@@ -25,7 +25,7 @@ AmbikaProcessor::AmbikaProcessor()
 
 // One built-in chord sequencer preset per program.
 void AmbikaProcessor::rebuildChordPresets() {
-  const int count = getNumPrograms();
+  const int count = ambika::kChordPresetCount;
   juce::SpinLock::ScopedLockType lock(chordLock);
   chordPresets.assign(static_cast<size_t>(count), ambika::ChordSequence());
   chordEdited.assign(static_cast<size_t>(count), false);
@@ -38,9 +38,15 @@ void AmbikaProcessor::rebuildChordPresets() {
   chordVersion.fetch_add(1);
 }
 
+int AmbikaProcessor::chordIndex() const {
+  return juce::roundToInt(apvts.getRawParameterValue(pid::chordPreset)->load());
+}
+
+juce::String AmbikaProcessor::chordPresetName() const { return ::chordPresetName(chordIndex()); }
+
 ambika::ChordSequence AmbikaProcessor::chordSequence() const {
   juce::SpinLock::ScopedLockType lock(chordLock);
-  int i = chordIndexValue.load();
+  int i = chordIndex();
   if (i < 0 || i >= static_cast<int>(chordPresets.size())) return ambika::ChordSequence();
   return chordPresets[static_cast<size_t>(i)];
 }
@@ -48,7 +54,7 @@ ambika::ChordSequence AmbikaProcessor::chordSequence() const {
 void AmbikaProcessor::editChordSequence(const std::function<void(ambika::ChordSequence&)>& edit) {
   {
     juce::SpinLock::ScopedLockType lock(chordLock);
-    int i = chordIndexValue.load();
+    int i = chordIndex();
     if (i < 0 || i >= static_cast<int>(chordPresets.size())) return;
     edit(chordPresets[static_cast<size_t>(i)]);
     chordEdited[static_cast<size_t>(i)] = true;
@@ -57,7 +63,7 @@ void AmbikaProcessor::editChordSequence(const std::function<void(ambika::ChordSe
 }
 
 void AmbikaProcessor::resetChordSequence() {
-  int i = chordIndexValue.load();
+  int i = chordIndex();
   juce::MemoryBlock mb;
   mb.loadFromHexString(chordPresetHex(i) ? chordPresetHex(i) : "");
   {
@@ -72,7 +78,7 @@ void AmbikaProcessor::resetChordSequence() {
 
 bool AmbikaProcessor::chordSequenceEdited() const {
   juce::SpinLock::ScopedLockType lock(chordLock);
-  int i = chordIndexValue.load();
+  int i = chordIndex();
   return i >= 0 && i < static_cast<int>(chordEdited.size()) && chordEdited[static_cast<size_t>(i)];
 }
 
@@ -82,14 +88,16 @@ void AmbikaProcessor::syncChordSequencer() {
   const bool on = juce::roundToInt(apvts.getRawParameterValue(pid::chordRun)->load()) == 1;
   const int octave = juce::roundToInt(apvts.getRawParameterValue(pid::chordOctave)->load());
   const int version = chordVersion.load();
-  if (on == lastChordOn && octave == lastChordOctave && version == lastChordVersion) return;
+  const int index = chordIndex();
+  if (on == lastChordOn && octave == lastChordOctave && version == lastChordVersion && index == lastChordIndex) return;
   lastChordOn = on;
   lastChordOctave = octave;
   lastChordVersion = version;
+  lastChordIndex = index;
   ambika::ChordSequence seq;
   {
     juce::SpinLock::ScopedLockType lock(chordLock);
-    int i = chordIndexValue.load();
+    int i = index;
     if (i >= 0 && i < static_cast<int>(chordPresets.size())) seq = chordPresets[static_cast<size_t>(i)];
   }
   engine.SetChordSequencer(seq, octave, on);
@@ -383,8 +391,6 @@ void AmbikaProcessor::setCurrentProgram(int index) { loadPreset(index); }
 void AmbikaProcessor::loadPreset(int index) {
   if (index < 0 || index >= getNumPrograms()) return;
   currentProgram = index;
-  chordIndexValue.store(index);
-  chordVersion.fetch_add(1);
   int own = static_cast<int>(factoryPresets().size());
   if (index >= own) {
     int n = 0;
@@ -536,7 +542,6 @@ void AmbikaProcessor::setStateInformation(const void* data, int sizeInBytes) {
   }
   currentProgram = tree.getProperty("program", 0);
   // Read the chord block before the APVTS takes over the tree.
-  chordIndexValue.store(currentProgram);
   restoreChordState(tree);
   apvts.replaceState(tree);
 }

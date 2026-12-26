@@ -1,31 +1,23 @@
 #!/usr/bin/env python3
-"""Generate one chord-sequencer preset per Ambika program.
+"""Generate the library of chord sequencer presets.
 
-Writes src/plugin/ChordBank.inc: one hex string per program index, in the same
-order as getNumPrograms() (16 factory presets, then the imported bank). Each
-string is 129 bytes, the layout of ambika::ChordSequence::Serialize().
+Writes src/plugin/ChordBank.inc: kChordPresetCount entries, each a hex string of
+ambika::ChordSequence (129 bytes, layout of Serialize()) and a name. The presets
+are independent of the synth programs; the user picks one in the CHORD view.
 
-Where a program carries a firmware note pattern (sequence 3 of the Ambika part
-data), that pattern becomes its chord sequence: one note per step, with the
-velocities kept. Programs without one get a deterministic generated pattern
-(seeded by the program index, so rebuilds are reproducible).
+Each preset is generated deterministically from its index and style, so a
+rebuild gives the same file.
 
 Usage: python3 tools/gen_chord_bank.py
 """
 
 import pathlib
 import random
-import re
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-PRESETS_H = ROOT / "src/plugin/Presets.h"
-BANK_INC = ROOT / "src/plugin/FactoryBank.inc"
 OUT = ROOT / "src/plugin/ChordBank.inc"
 
-PATCH_BYTES = 112
-PART_SEQ_LENGTH_OFFSET = 12 + 2   # sequence_length[2] (note sequence)
-PART_SEQUENCE_DATA_OFFSET = 16    # PartData::sequence_data
-NOTE_SEQ_OFFSET = 32              # note pattern starts at sequence_data[32]
+COUNT = 200
 MAX_STEPS = 16
 MAX_NOTES = 6
 
@@ -39,71 +31,43 @@ SCALES = {
     "blues": [0, 3, 5, 6, 7, 10],
 }
 
-
-def factory_names():
-    """Names of the factory presets, read from Presets.h in declaration order."""
-    names = []
-    for line in PRESETS_H.read_text(encoding="utf-8").splitlines():
-        m = re.match(r'^\s*\{"([^"]+)",\s*\{', line)
-        if m:
-            names.append(m.group(1))
-    return names
-
-
-def bank_programs():
-    """(bank, name, hex) for every imported program, in file order."""
-    pattern = re.compile(r'\{"([^"]*)",\s*"([^"]*)",\s*"([0-9a-fA-F]+)"\}')
-    return [(m.group(1), m.group(2), m.group(3)) for m in pattern.finditer(BANK_INC.read_text(encoding="utf-8"))]
+# Style: scale choices, rest probability, chord sizes, rhythm, register.
+STYLES = [
+    ("minor walk", ["minor", "dorian"], 0.15, [2, 3, 3, 4], 8, (45, 57)),
+    ("dorian pulse", ["dorian", "mixolydian"], 0.25, [2, 3], 16, (48, 60)),
+    ("phrygian drone", ["phrygian"], 0.10, [1, 2, 3], 16, (36, 48)),
+    ("major lift", ["major", "mixolydian"], 0.20, [3, 4, 5], 8, (52, 64)),
+    ("pentatonic riff", ["minor pentatonic"], 0.30, [1, 1, 2], 16, (55, 67)),
+    ("blues shuffle", ["blues"], 0.25, [1, 2, 3], 8, (48, 60)),
+    ("octave bass", ["minor", "phrygian"], 0.35, [1, 2], 8, (30, 42)),
+    ("chord stabs", ["major", "minor"], 0.45, [3, 4, 5, 6], 8, (50, 62)),
+]
 
 
-def firmware_pattern(data):
-    """Chord sequence from the firmware note pattern, or None if it has none."""
-    length = data[PATCH_BYTES + PART_SEQ_LENGTH_OFFSET]
-    if length == 0:
-        return None
-    base = PATCH_BYTES + PART_SEQUENCE_DATA_OFFSET + NOTE_SEQ_OFFSET
-    steps = []
-    for i in range(min(length, MAX_STEPS)):
-        note_byte = data[base + 2 * i]
-        vel_byte = data[base + 2 * i + 1]
-        if not note_byte & 0x80:  # gate bit off: a rest
-            steps.append(None)
-            continue
-        note = note_byte & 0x7F
-        velocity = vel_byte & 0x7F or 100
-        steps.append({"notes": [note], "velocity": velocity, "length": 1})
-    if not any(steps):
-        return None
-    return {"length": len(steps), "steps": steps}
-
-
-def generated_pattern(seed, name):
-    """A short musical pattern: chords on scale degrees, rests and rhythmic variety."""
-    rnd = random.Random(seed * 7919 + sum(map(ord, name)))
-    scale_name = rnd.choice(list(SCALES))
-    scale = SCALES[scale_name]
-    root = rnd.randint(40, 52)
-    length = rnd.choice([8, 8, 16])
+def generated(index):
+    style_name, scales, rest_p, sizes, base_len, register = STYLES[index % len(STYLES)]
+    rnd = random.Random(index * 7919 + 17)
+    scale = SCALES[rnd.choice(scales)]
+    root = rnd.randint(*register)
+    length = rnd.choice([base_len, base_len, MAX_STEPS]) if base_len < MAX_STEPS else MAX_STEPS
     degree = 0
     steps = []
     for i in range(length):
-        if rnd.random() < 0.2:
+        if rnd.random() < rest_p:
             steps.append(None)
             continue
-        # Walk through the scale in small moves, with occasional jumps.
         degree = (degree + rnd.choice([-2, -1, 0, 1, 2, 2, 3])) % (len(scale) * 2)
+        size = min(rnd.choice(sizes), len(scale))
         tones = []
-        size = rnd.choice([1, 2, 3, 3, 4])
         for k in range(size):
-            d = degree + 2 * k
-            octave, idx = divmod(d, len(scale))
+            octave, idx = divmod(degree + 2 * k, len(scale))
             tones.append(root + 12 * octave + scale[idx])
         notes = sorted(set(min(127, t) for t in tones))[:MAX_NOTES]
         accent = i % 8 == 0
         velocity = rnd.randint(96, 127) if accent else rnd.randint(70, 110)
         step_length = rnd.choice([1, 1, 1, 2]) if size < 3 else 1
         steps.append({"notes": notes, "velocity": velocity, "length": step_length})
-    return {"length": length, "steps": steps}
+    return style_name, {"length": length, "steps": steps}
 
 
 def serialize(seq):
@@ -120,30 +84,15 @@ def serialize(seq):
 
 
 def main():
-    names = factory_names()
-    banks = bank_programs()
     lines = [
         "// Generated by tools/gen_chord_bank.py - do not edit.",
-        "// One chord sequence per program, 129 bytes hex each (ambika::ChordSequence).",
-        "// Order matches getNumPrograms(): factory presets first, then the bank.",
+        "// Chord sequencer preset library: hex (ambika::ChordSequence, 129 bytes) and name.",
     ]
-    count = 0
-    fw = 0
-    for index, name in enumerate(names):
-        seq = generated_pattern(index, name)
-        lines.append('"%s",' % serialize(seq))
-        count += 1
-    for index, (bank, name, hex_data) in enumerate(banks):
-        data = bytes.fromhex(hex_data)
-        seq = firmware_pattern(data)
-        if seq is None:
-            seq = generated_pattern(len(names) + index, bank + name)
-        else:
-            fw += 1
-        lines.append('"%s",' % serialize(seq))
-        count += 1
+    for i in range(COUNT):
+        style, seq = generated(i)
+        lines.append('    {"%s", "%s %03d"},' % (serialize(seq), style, i + 1))
     OUT.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    print(f"wrote {count} chord presets ({fw} from firmware patterns) to {OUT.relative_to(ROOT)}")
+    print(f"wrote {COUNT} chord sequencer presets to {OUT.relative_to(ROOT)}")
 
 
 if __name__ == "__main__":

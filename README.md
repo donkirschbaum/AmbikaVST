@@ -46,29 +46,23 @@ JUCE 8 wird beim ersten Konfigurieren automatisch heruntergeladen. Die fertigen 
 
 ## Bedienung
 
-Die Oberfläche folgt der Hardware: **40×2-LCD**, darunter **4 große Potis** pro Untermenü, darunter die **Seitentasten**. Jeder Parameter des Synths liegt auf einem Poti in einem kleinen Untermenü. Ein **erneuter Druck** auf die aktive Taste schaltet durch die Untermenüs (Punkte unter der Taste). Beim Drehen zeigt die Titelzeile den vollen Parameternamen und Wert.
+Das Fenster zeigt alle Synth-Parameter direkt als Drehregler, gruppiert in Sektionen (OSC 1/2, MIXER, FILTER, ENVELOPE 1–3, LFO 1–3, VOICE LFO, MODIFIER 1–4, PART, ARPEGGIATOR, CLOCK, OUTPUT, MIDI). Jeder Regler zeigt oben den Namen und darunter den aktuellen Wert; beim Drehen erscheint der volle Name samt Wert in der blauen Anzeige oben rechts. Die Sektionen liegen in einem scrollbaren Bereich, falls das Fenster niedriger ist als der Inhalt.
 
-| Taste | Unterseiten | Inhalt |
-|---|---|---|
-| OSC | – | Osc 1 und 2: Waveform, Parameter, Range, Tune |
-| MIXER | – | Mix, Crossmod (sync, ringmod, xor, fold, bits), Amount, Sub-Waveform, Sub, Noise, Fuzz, Crush |
-| FILTER | – | Frequenz, Resonanz, Mode, Env2→VCF, LFO2→VCF, Voicecard-Typ, Drive |
-| ENV/LFO | 3 | Hüllkurve 1–3 (ADSR) mit jeweils LFO 1–3 (Wave, Rate inkl. Clock-Teilungen, Trigger free/slave/master) |
-| MATRIX | 14 | Ein Untermenü pro Modulations-Slot (Source, Destination, Amount); Slot 14 wird vom Modwheel skaliert |
-| MODIF. | 3 | 4 Modifier (add, prod, attn, max, min, xor, ≥, ≤, qtz, lag) und Voice-LFO (LFO 4) |
-| PART | 3 | Part (Volume, Octave, Tune, Spread, Raga, Legato, Portamento, Polyphonie-Modus) · Arp/Seq · Clock/Setup |
-| SEQ | – | Grafischer Editor für Seq 1, Seq 2 und Notenpattern der Firmware (Balken ziehen; G/L-Reihe: Gate/Legato) |
-| CHORD | 3 | **Interner Akkord-Sequencer** (siehe unten) |
+**Transportzeile (oben):**
+- **PLAY**: startet und stoppt den integrierten Step-Sequencer.
+- **HOST / INT**: HOST synchronisiert Arpeggiator, Sequencer und LFOs auf das DAW-Tempo und den Transport; INT nutzt die interne Clock.
+- **MASTER BPM** (40–240): das interne Tempo, wenn HOST aus ist.
 
-**Interner Akkord-Sequencer (CHORD):** 16 Schritte, je Schritt bis zu **6 Noten** (ein Akkord, so viele wie die Ambika Stimmen hat), eigene **Velocity** (Balken ziehen oder Regler) und eigene **Länge** (1–8 Ticks; ein Tick ist die Taktung des Arpeggiators). Die Noten pro Schritt stellt man mit den Reglern „STEP“ und „NOTE 1–6“ ein, bei Auswahl eines Schritts im Raster. „OCT“ versetzt das ganze Raster um −3 bis +3 Oktaven, „SEQ LEN“ stellt die Länge (1–16 Schritte) ein, „RUN“ schaltet den Sequencer ein. Er läuft ohne gehaltene Taste mit.
+**Drei Kacheln** öffnen jeweils eine große Ansicht, ein zweiter Klick schließt sie wieder:
+- **MODULATION MATRIX**: 14 Slots mit Quelle, Ziel und Betrag, jeweils als volle Zeile.
+- **CHORD SEQUENCER**: 16 Schritte, je Schritt bis zu **6 Noten** (ein Akkord), eigene **Velocity** (Balken ziehen oder Regler) und eigene **Länge** (1–8 Ticks; ein Tick ist die Taktung des Arpeggiators). Die Noten je Schritt stellt man über die Regler „STEP“ und „NOTE 1–6“ ein, nachdem man einen Schritt im Raster gewählt hat. „SEQUENCER OCTAVE“ versetzt das ganze Raster um −3 bis +3 Oktaven, „SEQUENCE LENGTH“ stellt die Länge (1–16 Schritte) ein. Der Sequencer läuft ohne gehaltene Taste mit.
+- **SEQUENCER**: der firmwaregetreue Editor für Seq 1, Seq 2 und das Notenpattern (Balken ziehen; G/L-Reihe: Gate und Legato), dazu Regler für Längen und das Arp/Seq-Raster.
 
-Zu **jedem der 1074 Presets gehört ein eigenes Sequencer-Preset**: Beim Programmwechsel wird es mitgeladen. Bei Bank-Programmen ist es das ursprüngliche Notenmuster der Firmware, bei den übrigen ein deterministisch erzeugtes Akkordmuster (`tools/gen_chord_bank.py`). Änderungen werden mit dem Projekt gespeichert; „Reset chord“ setzt das Preset des aktuellen Programms auf den Werkszustand zurück.
+**Chord-Presets:** Der Chord-Sequencer hat eine eigene Bibliothek mit **200 Sequencer-Presets** („001 minor walk 001“ bis „200“), unabhängig von den 1074 Synth-Programmen. Die Auswahl erfolgt in der Chord-Ansicht mit dem Preset-Menü oder den Pfeilen. Eigene Änderungen werden mit dem Projekt gespeichert; „RESET PRESET“ stellt das eingebaute Preset wieder her. Die Presets werden deterministisch erzeugt (`tools/gen_chord_bank.py`).
 
-**Drehgeber (Encoder)** rechts neben dem LCD, wie auf der Hardware: Drehen (ziehen oder Mausrad) ändert den im LCD markierten Parameter in Einzelschritten, Drücken (klicken) setzt den Cursor auf den nächsten Parameter. Ein Klick ins LCD oder das Anfassen eines Potis setzt den Cursor ebenfalls. Auf der SEQ-Seite blättert der Encoder durch die Programme.
+Rechts oben: **1074 Presets** in Bänken (Golden Card der Original-Ambika mit Factory A, B, F, Multis und früher Werksbank, Community-Bänke und konvertierte Shruthi-Bänke; Details in `PRESETS.md`), Laden von Original-Ambika-Dateien (`.PRO`, `.syx`, `.MUL`) und Speichern als `.ambk`, Randomize. Die LED-Leiste unten zeigt die Voicecard-Aktivität und die LFO-Werte.
 
-Rechts: **1074 Presets** in Bänken (Golden Card der Original-Ambika mit Factory A, B, F, Multis und früher Werksbank, Community-Bänke und konvertierte Shruthi-Bänke; Details in `PRESETS.md`), Laden von Original-Ambika-Dateien (`.PRO`, `.syx`, `.MUL`) und Speichern als `.ambk`, Randomize, Voicecard-LEDs, Wahl der Filterkarte, Output, Stereo-Spread, Rauschen, Anzahl Voicecards (1–6).
-
-**Clock:** Standard ist „host“: Arpeggiator, Sequencer und synchronisierte LFOs laufen zum DAW-Tempo (24 ppqn) und starten mit dem Transport. Bei gestopptem Transport bzw. mit „internal“ startet die interne Clock wie auf der Hardware mit der ersten Note und stoppt nach der „Latch“-Zeit.
+**Clock:** Standard ist HOST: Arpeggiator, Sequencer und synchronisierte LFOs laufen zum DAW-Tempo (24 ppqn) und starten mit dem Transport. Mit INT läuft die interne Clock wie auf der Hardware mit der ersten Note und stoppt nach der „Latch“-Zeit.
 
 **MIDI:** Modwheel, Breath (CC 2, „whl2“), Expression (CC 4, „pdal“), Sustain, Pitchbend, Channel- und Poly-Aftertouch. Die CC-Zuordnungen der Ambika (z. B. CC 74 Cutoff, CC 71 Resonanz, CC 16–21 Oszillatoren) werden unterstützt. Alle Parameter sind in der DAW automatisierbar.
 

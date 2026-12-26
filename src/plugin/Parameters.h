@@ -50,6 +50,7 @@ static constexpr const char* latch = "latch";
 static constexpr const char* midiChannel = "midi_ch";
 static constexpr const char* chordRun = "seq_on";
 static constexpr const char* chordOctave = "seq_oct";
+static constexpr const char* chordPreset = "seq_preset";
 }  // namespace pid
 
 }  // namespace ambika_plugin

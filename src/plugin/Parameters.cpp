@@ -162,6 +162,7 @@ static std::vector<ParamDef> buildDefs() {
   d.push_back({pid::midiChannel, "chan", "MIDI Channel", PLUG, 0, 16, 0, Unit::MidiChannel, -1});
   d.push_back({pid::chordRun, "seq ", "Chord Sequencer", PLUG, 0, 1, 0, Unit::Boolean, -1});
   d.push_back({pid::chordOctave, "oct ", "Sequencer Octave", PLUG, -3, 3, 0, Unit::Int, -1});
+  d.push_back({pid::chordPreset, "seqp", "Sequencer Preset", PLUG, 0, 199, 0, Unit::Int, -1});
   return d;
 }
 

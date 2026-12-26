@@ -13,11 +13,11 @@ int main() {
   int uncovered = 0;
   {
     std::set<std::string> shown;
-    for (const auto& page : ambika_plugin::uiPages())
-      for (const auto& sub : page.subpages)
-        for (const char* id : sub.params)
-          if (id) shown.insert(id);
-    for (const char* id : ambika_plugin::panelParams()) shown.insert(id);
+    for (const auto& section : ambika_plugin::mainSections())
+      for (const char* id : section.params) shown.insert(id);
+    for (const auto* list : {&ambika_plugin::matrixParams(), &ambika_plugin::sequencerParams(),
+                             &ambika_plugin::chordParams(), &ambika_plugin::transportParams()})
+      for (const char* id : *list) shown.insert(id);
     for (const auto& def : ambika_plugin::paramDefs()) {
       if (!shown.count(def.id)) {
         std::printf("NOT ON ANY SUBMENU: %s\n", def.id);
@@ -80,11 +80,11 @@ int main() {
   if ((int)wave->load() != 16) ++failures;
 
   // Chord sequencer: one preset per program, plays without held keys.
-  if (proc.numChordPresets() != proc.getNumPrograms()) {
-    std::printf("chord presets: %d for %d programs FAIL\n", proc.numChordPresets(), proc.getNumPrograms());
+  if (proc.numChordPresets() != 200) {
+    std::printf("chord presets: %d, expected 200 FAIL\n", proc.numChordPresets());
     ++failures;
   }
-  proc.setCurrentProgram(0);
+  proc.state().getParameter("seq_preset")->setValueNotifyingHost(0.0f);
   proc.state().getParameter("seq_on")->setValueNotifyingHost(1.0f);
   {
     juce::AudioBuffer<float> buf(2, block);
@@ -104,14 +104,13 @@ int main() {
   proc.state().getParameter("seq_on")->setValueNotifyingHost(0.0f);
 
   // Edit a chord, save and restore it; an unedited program must stay built-in.
-  proc.setCurrentProgram(3);
+  proc.state().getParameter("seq_preset")->setValueNotifyingHost(3.0f / 199.0f);
   proc.editChordSequence([](ambika::ChordSequence& s) {
     s.length = 4;
     s.step[0].note[0] = 50; s.step[0].note[1] = 57; s.step[0].note[2] = 62; s.step[0].velocity = 77; s.step[0].length = 3;
   });
   juce::MemoryBlock chordState;
   proc.getStateInformation(chordState);
-  proc.setCurrentProgram(3);
   proc.resetChordSequence();
   proc.setStateInformation(chordState.getData(), (int)chordState.getSize());
   auto restored = proc.chordSequence();
@@ -119,7 +118,7 @@ int main() {
                  restored.step[0].length == 3 && proc.chordSequenceEdited();
   std::printf("chord state round trip: %s\n", chordOk ? "OK" : "FAIL");
   if (!chordOk) ++failures;
-  proc.setCurrentProgram(4);
+  proc.state().getParameter("seq_preset")->setValueNotifyingHost(4.0f / 199.0f);
   bool untouched = !proc.chordSequenceEdited();
   std::printf("untouched program keeps built-in chord: %s\n", untouched ? "OK" : "FAIL");
   if (!untouched) ++failures;
