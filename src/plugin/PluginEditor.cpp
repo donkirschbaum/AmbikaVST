@@ -383,7 +383,7 @@ void PreviewTile::paint(juce::Graphics& g) {
 
 // ------------------------------------------------------------- editor --
 int AmbikaEditor::layoutMainGrid(int width) {
-  constexpr int cellW = 92, cellH = 92, titleH = 22, pad = 10, gap = 12, margin = 16, blockHeaderH = 38;
+  static constexpr int cellW = 92, cellH = 92, titleH = 22, pad = 10, gap = 12, margin = 16, blockHeaderH = 38;
   using ambika_plugin::UiSection;
   const auto& sections = ambika_plugin::mainSections();
   auto sectionW = [](const UiSection& s) { return s.columns * cellW + 2 * pad; };
