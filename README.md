@@ -16,6 +16,15 @@ Software-Nachbau des **Mutable Instruments Ambika** (6-stimmiger hybrider Polysy
 
 Die Filter-Modelle sind nach Gehör und Schaltung abgestimmt, nicht gegen eine echte Ambika gemessen. Die Charakteristik ist plausibel, Resonanzverlauf und Cutoff-Skalierung können aber von einem bestimmten Gerät abweichen.
 
+## Installation (Windows)
+
+1. `AmbikaVST-Windows.zip` aus dem neuesten Release herunterladen und entpacken.
+2. Den Ordner `Ambika VST.vst3` nach `C:\Program Files\Common Files\VST3\` kopieren.
+3. Die DAW neu starten bzw. die Plugins neu scannen lassen.
+4. Ohne DAW: `Ambika VST.exe` direkt starten (Standalone, Audio-/MIDI-Gerät unter „Options“ wählen).
+
+Windows SmartScreen kann beim ersten Start der .exe warnen, weil sie nicht signiert ist („Weitere Informationen“ → „Trotzdem ausführen“). Benötigt Windows 10/11, 64 Bit.
+
 ## Installation (Mac)
 
 ### Variante A: fertig bauen lassen (empfohlen, kein Xcode nötig)

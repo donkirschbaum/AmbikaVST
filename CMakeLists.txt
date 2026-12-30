@@ -9,6 +9,12 @@ project(AmbikaVST VERSION 1.0.0 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+if(MSVC)
+  # Static runtime: the plugin runs without a separate Visual C++ redistributable.
+  set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  add_compile_options(/utf-8 /bigobj)
+endif()
+
 # JUCE: use a local checkout if JUCE_DIR is given, otherwise download it.
 if(DEFINED JUCE_DIR)
   add_subdirectory(${JUCE_DIR} JUCE)
